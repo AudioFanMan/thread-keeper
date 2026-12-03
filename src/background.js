@@ -1,0 +1,126 @@
+/* Thread Keeper: background script. Saves pages sent by the content script and downloads their images. */
+'use strict';
+
+const DEFAULT_SETTINGS = {
+  capture: true,             // save pages automatically on the sites below
+  sites: ['diyaudio.com'],   // a site also covers its subdomains
+  snapshots: true,           // keep a copy of the whole page as well as the posts
+  saveFiles: true,           // download images and attachments in posts
+  maxFileMB: 15,
+};
+
+async function getSettings() {
+  const { settings } = await browser.storage.local.get('settings');
+  return Object.assign({}, DEFAULT_SETTINGS, settings || {});
+}
+
+/* ---------- image and attachment downloads ---------- */
+
+const queue = [];
+const queued = new Set();
+let running = 0;
+const MAX_PARALLEL = 2;
+const PAUSE_MS = 250;
+
+function enqueueFiles(parsed, settings) {
+  const items = [];
+  for (const p of parsed.posts) {
+    for (const url of p.images) items.push(url);
+    for (const a of p.attachments) {
+      items.push(a.url);
+      if (a.thumb) items.push(a.thumb);
+    }
+  }
+  const urls = Array.from(new Set(items)).filter((u) => /^https?:/.test(u) && !queued.has(u));
+  if (!urls.length) return;
+  TKDB.hasFiles(urls).then((have) => {
+    for (const url of urls) {
+      if (have.has(url) || queued.has(url)) continue;
+      queued.add(url);
+      queue.push({ url, threadKey: parsed.threadKey, maxBytes: settings.maxFileMB * 1024 * 1024 });
+    }
+    pump();
+  });
+}
+
+function pump() {
+  while (running < MAX_PARALLEL && queue.length) {
+    const job = queue.shift();
+    running++;
+    download(job)
+      .catch((e) => console.warn('Thread Keeper: could not save', job.url, e.message))
+      .finally(() => {
+        queued.delete(job.url);
+        running--;
+        setTimeout(pump, PAUSE_MS);
+      });
+  }
+}
+
+async function download({ url, threadKey, maxBytes }) {
+  const res = await fetch(url, { credentials: 'include' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const type = (res.headers.get('content-type') || '').split(';')[0].trim();
+  // A login page or error page instead of the file: don't keep it.
+  if (type === 'text/html') throw new Error('got a web page, not a file');
+  const declared = parseInt(res.headers.get('content-length') || '0', 10);
+  if (declared > maxBytes) throw new Error('larger than the size limit');
+  const blob = await res.blob();
+  if (blob.size > maxBytes) throw new Error('larger than the size limit');
+  let name = '';
+  const cd = res.headers.get('content-disposition') || '';
+  const m = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+  if (m) { try { name = decodeURIComponent(m[1]); } catch (e) { name = m[1]; } }
+  await TKDB.put('files', { url, threadKey, blob, type: type || blob.type, size: blob.size, name, savedAt: Date.now() });
+}
+
+/* ---------- messages from content script, popup and library ---------- */
+
+async function handle(msg, sender) {
+  switch (msg.type) {
+    case 'getSettings':
+      return getSettings();
+
+    case 'savePage': {
+      const settings = await getSettings();
+      const result = await TKDB.savePage(msg);
+      if (msg.parsed && settings.saveFiles) enqueueFiles(msg.parsed, settings);
+      if (sender && sender.tab) {
+        browser.browserAction.setBadgeBackgroundColor({ color: '#2f7d4a', tabId: sender.tab.id });
+        browser.browserAction.setBadgeText({ text: msg.parsed ? String(result.posts) : '✓', tabId: sender.tab.id });
+      }
+      return result;
+    }
+
+    case 'getBookmarks': {
+      const list = await TKDB.getAll('bookmarks', 'threadKey', msg.threadKey);
+      return list;
+    }
+
+    case 'setBookmark': {
+      const existing = await TKDB.get('bookmarks', msg.bookmark.key);
+      const b = Object.assign({ createdAt: Date.now() }, existing || {}, msg.bookmark, { updatedAt: Date.now() });
+      await TKDB.put('bookmarks', b);
+      return b;
+    }
+
+    case 'removeBookmark':
+      await TKDB.remove('bookmarks', msg.key);
+      return true;
+
+    case 'getTags': {
+      const all = await TKDB.getAll('bookmarks');
+      const tags = new Set();
+      all.forEach((b) => (b.tags || []).forEach((t) => tags.add(t)));
+      return Array.from(tags).sort((a, b) => a.localeCompare(b));
+    }
+
+    case 'stats':
+      return Object.assign(await TKDB.counts(), { downloading: queue.length + running });
+
+    default:
+      return undefined;
+  }
+}
+
+browser.runtime.onMessage.addListener((msg, sender) => handle(msg, sender));

@@ -1,0 +1,9 @@
+body { width: 290px; margin: 0; padding: 12px 14px; font: 13px/1.4 system-ui, sans-serif; color: #222; }
+h1 { font-size: 16px; margin: 0 0 10px; color: #1f3a56; }
+.row { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.sites { margin: 2px 0 10px 22px; color: #666; font-size: 12px; }
+.status { background: #f2f5f8; border-radius: 6px; padding: 8px; margin-bottom: 10px; }
+.status.ok { background: #e8f4ec; color: #1d5a33; }
+button { display: block; width: 100%; margin: 6px 0; padding: 7px; font: 13px system-ui, sans-serif; border: 1px solid #b9c3cd; border-radius: 5px; background: #f4f6f8; cursor: pointer; }
+button.primary { background: #2f5d8a; color: #fff; border-color: #2f5d8a; }
+.stats { color: #666; font-size: 12px; margin: 8px 0 0; }

@@ -1,0 +1,756 @@
+/* Thread Keeper: library page (search, threads, offline reader, table of contents, saved pages, settings). */
+'use strict';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const DEFAULT_SETTINGS = { capture: true, sites: ['diyaudio.com'], snapshots: true, saveFiles: true, maxFileMB: 15 };
+
+const state = {
+  posts: [],
+  postsLoadedAt: 0,
+  threads: new Map(),
+  bookmarks: new Map(),
+  results: [],
+  shown: 0,
+  objectUrls: [],
+};
+
+/* ---------- helpers ---------- */
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function fmtDate(iso, withTime) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return withTime ? d.toLocaleString() : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function fmtSize(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+  if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+  return (bytes / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+}
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+
+function download(filename, content, type) {
+  const blob = content instanceof Blob ? content : new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: filename });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function safeName(s) {
+  return String(s || 'thread').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'thread';
+}
+
+function readerHash(threadKey, page, postId) {
+  return '#reader/' + encodeURIComponent(threadKey) + '/' + page + (postId ? '/' + postId : '');
+}
+
+function revokeObjectUrls() {
+  state.objectUrls.forEach((u) => URL.revokeObjectURL(u));
+  state.objectUrls = [];
+}
+
+async function getSettings() {
+  const { settings } = await browser.storage.local.get('settings');
+  return Object.assign({}, DEFAULT_SETTINGS, settings || {});
+}
+
+/* ---------- data loading ---------- */
+
+async function loadMeta() {
+  const [threads, bookmarks] = await Promise.all([TKDB.getAll('threads'), TKDB.getAll('bookmarks')]);
+  state.threads = new Map(threads.map((t) => [t.threadKey, t]));
+  state.bookmarks = new Map(bookmarks.map((b) => [b.key, b]));
+  const counts = await TKDB.counts();
+  $('#totals').textContent = `${counts.threads} threads · ${counts.posts.toLocaleString()} posts · ${counts.bookmarks} bookmarks`;
+}
+
+async function loadPosts(force) {
+  if (!force && state.posts.length && Date.now() - state.postsLoadedAt < 5000) return;
+  const posts = await TKDB.getAll('posts');
+  for (const p of posts) {
+    p._hay = (p.text + '\n' + (p.attachments || []).map((a) => a.name).join(' ')).toLowerCase();
+    p._author = (p.author || '').toLowerCase();
+  }
+  state.posts = posts;
+  state.postsLoadedAt = Date.now();
+}
+
+function threadTitle(threadKey) {
+  const t = state.threads.get(threadKey);
+  return (t && t.title) || threadKey;
+}
+
+function fillThreadSelect(select, opts = {}) {
+  const current = select.value;
+  select.textContent = '';
+  if (opts.all) select.append(el('option', { value: '' }, opts.all));
+  const threads = Array.from(state.threads.values()).sort((a, b) => (b.lastVisited || 0) - (a.lastVisited || 0));
+  const keys = new Set(threads.map((t) => t.threadKey));
+  for (const t of threads) select.append(el('option', { value: t.threadKey }, t.title || t.threadKey));
+  // Threads known only from imported bookmarks
+  for (const b of state.bookmarks.values()) {
+    if (!keys.has(b.threadKey)) {
+      keys.add(b.threadKey);
+      select.append(el('option', { value: b.threadKey }, b.threadTitle || b.threadKey));
+    }
+  }
+  if (current && keys.has(current)) select.value = current;
+}
+
+/* ---------- bookmark dialog ---------- */
+
+function editBookmark(post) {
+  return new Promise((resolve) => {
+    const dlg = $('#bm-dialog');
+    const existing = state.bookmarks.get(post.key);
+    $('#bm-title').textContent = `#${post.postNumber || '?'} by ${post.author}`;
+    $('#bm-tags').value = existing ? (existing.tags || []).join(', ') : '';
+    $('#bm-note').value = existing ? existing.note || '' : '';
+    $('#bm-remove').hidden = !existing;
+    const dl = $('#bm-taglist');
+    dl.textContent = '';
+    const tags = new Set();
+    state.bookmarks.forEach((b) => (b.tags || []).forEach((t) => tags.add(t)));
+    Array.from(tags).sort().forEach((t) => dl.append(el('option', { value: t })));
+    dlg.returnValue = '';
+    dlg.onclose = async () => {
+      const action = dlg.returnValue;
+      if (action === 'save') {
+        const b = Object.assign({ createdAt: Date.now() }, existing || {}, {
+          key: post.key,
+          host: post.host,
+          postId: post.postId,
+          postNumber: post.postNumber,
+          threadKey: post.threadKey,
+          threadTitle: post.threadTitle,
+          threadUrl: (state.threads.get(post.threadKey) || {}).url,
+          page: post.page,
+          author: post.author,
+          datetime: post.datetime,
+          url: post.url,
+          excerpt: (post.text || post.excerpt || '').slice(0, 400),
+          tags: Array.from(new Set($('#bm-tags').value.split(',').map((t) => t.trim()).filter(Boolean))),
+          note: $('#bm-note').value.trim(),
+          updatedAt: Date.now(),
+        });
+        await TKDB.put('bookmarks', b);
+        state.bookmarks.set(b.key, b);
+      } else if (action === 'remove') {
+        await TKDB.remove('bookmarks', post.key);
+        state.bookmarks.delete(post.key);
+      }
+      resolve(action);
+    };
+    dlg.showModal();
+    $('#bm-tags').focus();
+  });
+}
+
+function starButton(post, onChange) {
+  const btn = el('button', { class: 'star-btn', type: 'button' });
+  const paint = () => {
+    const b = state.bookmarks.get(post.key);
+    btn.textContent = b ? '★' : '☆';
+    btn.classList.toggle('on', !!b);
+    btn.title = b ? 'Edit bookmark' : 'Bookmark this post';
+  };
+  paint();
+  btn.addEventListener('click', async () => {
+    const action = await editBookmark(post);
+    paint();
+    if (action && action !== 'cancel' && onChange) onChange();
+  });
+  return btn;
+}
+
+/* ---------- search ---------- */
+
+function parseQuery(q) {
+  const out = { terms: [], phrases: [], authors: [], tags: [], exclude: [] };
+  const re = /(-?)(?:(\w+):)?(?:"([^"]+)"|(\S+))/g;
+  let m;
+  while ((m = re.exec(q))) {
+    const neg = m[1] === '-';
+    const field = (m[2] || '').toLowerCase();
+    const value = (m[3] || m[4] || '').toLowerCase();
+    if (!value) continue;
+    if (field === 'author' || field === 'by') out.authors.push(value);
+    else if (field === 'tag') out.tags.push(value);
+    else if (neg) out.exclude.push(value);
+    else if (m[3]) out.phrases.push(value);
+    else if (field) out.terms.push((field + ':' + value));
+    else out.terms.push(value);
+  }
+  return out;
+}
+
+function countOcc(hay, needle) {
+  let n = 0;
+  let i = hay.indexOf(needle);
+  while (i !== -1 && n < 20) { n++; i = hay.indexOf(needle, i + needle.length); }
+  return n;
+}
+
+function runSearch() {
+  const q = parseQuery($('#q').value.trim());
+  const threadKey = $('#f-thread').value;
+  const onlyBm = $('#f-bm').checked;
+  const withAtt = $('#f-att').checked;
+  const withImg = $('#f-img').checked;
+  const sort = $('#f-sort').value;
+  const needles = [...q.terms, ...q.phrases];
+  const empty = !needles.length && !q.authors.length && !q.tags.length;
+
+  const results = [];
+  for (const p of state.posts) {
+    if (threadKey && p.threadKey !== threadKey) continue;
+    const bm = state.bookmarks.get(p.key);
+    if (onlyBm && !bm) continue;
+    if (withAtt && !(p.attachments && p.attachments.length)) continue;
+    if (withImg && !(p.images && p.images.length)) continue;
+    if (q.authors.length && !q.authors.some((a) => p._author.includes(a))) continue;
+    if (q.tags.length && !(bm && q.tags.every((t) => (bm.tags || []).some((bt) => bt.toLowerCase().includes(t))))) continue;
+    if (q.exclude.some((x) => p._hay.includes(x))) continue;
+    const bmText = bm ? ((bm.note || '') + ' ' + (bm.tags || []).join(' ')).toLowerCase() : '';
+    let score = 0;
+    let ok = true;
+    for (const n of needles) {
+      const c = countOcc(p._hay, n) + 3 * countOcc(bmText, n) + (p._author.includes(n) ? 2 : 0);
+      if (!c) { ok = false; break; }
+      score += c;
+    }
+    if (!ok) continue;
+    if (bm) score += 2;
+    results.push({ p, score });
+  }
+
+  const byDate = (a, b) => (a.p.datetime || '').localeCompare(b.p.datetime || '') || (a.p.postNumber || 0) - (b.p.postNumber || 0);
+  if (sort === 'oldest' || (empty && sort === 'relevance')) results.sort(byDate);
+  else if (sort === 'newest') results.sort((a, b) => byDate(b, a));
+  else results.sort((a, b) => b.score - a.score || byDate(a, b));
+
+  state.results = results;
+  state.shown = 0;
+  state.needles = needles;
+  $('#results').textContent = '';
+  const total = state.posts.length;
+  $('#search-summary').textContent = total
+    ? `${results.length.toLocaleString()} of ${total.toLocaleString()} saved posts`
+    : 'Nothing saved yet. Open a thread on diyAudio and Thread Keeper saves each page you read.';
+  showMoreResults();
+}
+
+/** Text around the first match, with every match wrapped in <mark>. Returns DOM nodes. */
+function snippet(text, needles) {
+  const lower = text.toLowerCase();
+  let pos = -1;
+  for (const n of needles) {
+    const i = lower.indexOf(n);
+    if (i !== -1 && (pos === -1 || i < pos)) pos = i;
+  }
+  const len = 320;
+  let start = pos === -1 ? 0 : Math.max(0, pos - 100);
+  if (start > 0) {
+    const sp = text.indexOf(' ', start);
+    if (sp !== -1 && sp - start < 20) start = sp + 1;
+  }
+  const s = (start > 0 ? '…' : '') + text.slice(start, start + len) + (start + len < text.length ? '…' : '');
+  const frag = document.createDocumentFragment();
+  if (!needles.length) { frag.append(s); return frag; }
+  const re = new RegExp(needles.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
+  let last = 0;
+  let m;
+  while ((m = re.exec(s))) {
+    if (!m[0]) { re.lastIndex++; continue; }
+    frag.append(s.slice(last, m.index), el('mark', {}, m[0]));
+    last = m.index + m[0].length;
+  }
+  frag.append(s.slice(last));
+  return frag;
+}
+
+function showMoreResults() {
+  const list = $('#results');
+  const next = state.results.slice(state.shown, state.shown + 50);
+  for (const { p } of next) {
+    const bm = state.bookmarks.get(p.key);
+    const li = el('li', { class: 'result' });
+    const meta = el('div', { class: 'result-meta' },
+      starButton(p, () => runSearch()),
+      el('a', { href: readerHash(p.threadKey, p.page, p.postId) }, el('strong', {}, `#${p.postNumber || '?'}`)),
+      el('span', {}, p.author),
+      el('span', {}, fmtDate(p.datetime)),
+      $('#f-thread').value ? null : el('span', {}, threadTitle(p.threadKey)),
+      el('span', {}, `page ${p.page}`),
+      p.attachments && p.attachments.length ? el('span', {}, `📎 ${p.attachments.length}`) : null,
+      p.images && p.images.length ? el('span', {}, `🖼 ${p.images.length}`) : null,
+      bm ? (bm.tags || []).map((t) => el('span', { class: 'tag' }, t)) : null,
+      el('a', { href: p.url, target: '_blank', rel: 'noopener' }, 'on forum ↗'),
+    );
+    li.append(meta);
+    if (bm && bm.note) li.append(el('div', { class: 'post-note' }, bm.note));
+    li.append(el('p', { class: 'result-snippet' }, snippet(p.text || '(no text, e.g. only a picture or attachment)', state.needles)));
+    list.append(li);
+  }
+  state.shown += next.length;
+  $('#more').hidden = state.shown >= state.results.length;
+}
+
+/* ---------- threads ---------- */
+
+async function renderThreads() {
+  await loadPosts();
+  const box = $('#thread-list');
+  box.textContent = '';
+  const threads = Array.from(state.threads.values()).sort((a, b) => (b.lastVisited || 0) - (a.lastVisited || 0));
+  if (!threads.length) {
+    box.append(el('div', { class: 'empty' }, 'No threads saved yet. Visit a thread on one of your sites (see Settings) and it appears here.'));
+    return;
+  }
+  const postCounts = new Map();
+  state.posts.forEach((p) => postCounts.set(p.threadKey, (postCounts.get(p.threadKey) || 0) + 1));
+  const bmCounts = new Map();
+  state.bookmarks.forEach((b) => bmCounts.set(b.threadKey, (bmCounts.get(b.threadKey) || 0) + 1));
+
+  for (const t of threads) {
+    const have = new Set(t.pages || []);
+    const last = Math.max(t.lastPage || 1, ...have);
+    const card = el('div', { class: 'thread-card' },
+      el('h3', {}, t.title || t.threadKey),
+      el('div', { class: 'muted' },
+        `${have.size} of ${last} pages saved · ${(postCounts.get(t.threadKey) || 0).toLocaleString()} posts · ${bmCounts.get(t.threadKey) || 0} bookmarks · last visited ${fmtDate(new Date(t.lastVisited).toISOString(), true)}`),
+    );
+    const cov = el('div', { class: 'coverage' });
+    if (last <= 3000) {
+      for (let i = 1; i <= last; i++) {
+        const href = have.has(i) ? readerHash(t.threadKey, i) : t.url + (i > 1 ? 'page-' + i : '');
+        cov.append(el('a', {
+          href,
+          class: have.has(i) ? 'have' : '',
+          title: `Page ${i}${have.has(i) ? ' (saved)' : ' (not saved: opens on the forum)'}`,
+          target: have.has(i) ? null : '_blank',
+          rel: have.has(i) ? null : 'noopener',
+        }));
+      }
+    }
+    const first = Math.min(...have);
+    card.append(cov, el('div', { class: 'actions' },
+      have.size ? el('a', { href: readerHash(t.threadKey, first) }, el('button', { type: 'button' }, 'Read offline')) : null,
+      el('button', { type: 'button', onclick: () => { state.pendingThread = t.threadKey; location.hash = '#search'; } }, 'Search this thread'),
+      el('a', { href: '#contents/' + encodeURIComponent(t.threadKey) }, el('button', { type: 'button' }, 'Contents')),
+      el('a', { href: t.url, target: '_blank', rel: 'noopener' }, el('button', { type: 'button' }, 'Open on forum ↗')),
+      el('button', {
+        type: 'button',
+        class: 'danger',
+        onclick: async () => {
+          if (!confirm(`Delete the saved pages, posts and files of “${t.title}”? Your bookmarks are kept.`)) return;
+          await TKDB.deleteThread(t.threadKey);
+          await loadMeta();
+          await loadPosts(true);
+          renderThreads();
+        },
+      }, 'Delete saved copy'),
+    ));
+    box.append(card);
+  }
+}
+
+/* ---------- offline reader ---------- */
+
+function sanitizeInto(container, html, fileMap) {
+  const doc = new DOMParser().parseFromString('<div>' + html + '</div>', 'text/html');
+  const root = doc.body.firstElementChild;
+  root.querySelectorAll('script, style, iframe, object, embed, form, input, button, link, meta, base').forEach((n) => n.remove());
+  for (const node of root.querySelectorAll('*')) {
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith('on') || name === 'style' && /expression|url\(/i.test(attr.value)) node.removeAttribute(attr.name);
+      else if ((name === 'href' || name === 'src') && /^\s*(javascript|data):/i.test(attr.value) && node.tagName !== 'IMG') node.removeAttribute(attr.name);
+    }
+    if (node.tagName === 'A') {
+      node.setAttribute('target', '_blank');
+      node.setAttribute('rel', 'noopener noreferrer');
+      const f = fileMap.get(node.getAttribute('href'));
+      if (f) node.setAttribute('href', f);
+    }
+    if (node.tagName === 'IMG') {
+      const f = fileMap.get(node.getAttribute('src'));
+      if (f) node.setAttribute('src', f);
+      node.setAttribute('loading', 'lazy');
+    }
+  }
+  container.replaceChildren(...Array.from(root.childNodes).map((n) => document.importNode(n, true)));
+}
+
+async function renderReader(threadKey, page, postId) {
+  revokeObjectUrls();
+  const head = $('#reader-head');
+  const box = $('#reader-posts');
+  const foot = $('#reader-foot');
+  box.textContent = 'Loading…';
+  const t = state.threads.get(threadKey);
+  const posts = (await TKDB.getAll('posts', 'threadKey', threadKey))
+    .filter((p) => p.page === page)
+    .sort((a, b) => (a.postNumber || 0) - (b.postNumber || 0) || (a.datetime || '').localeCompare(b.datetime || ''));
+  const pages = t ? t.pages || [] : [];
+  const last = t ? Math.max(t.lastPage || 1, ...pages) : page;
+  const idx = pages.indexOf(page);
+  const prev = idx > 0 ? pages[idx - 1] : null;
+  const next = idx !== -1 && idx < pages.length - 1 ? pages[idx + 1] : null;
+  const onlineUrl = t ? t.url + (page > 1 ? 'page-' + page : '') : '#';
+
+  const nav = () => {
+    const select = el('select', { onchange: (e) => { location.hash = readerHash(threadKey, +e.target.value); } },
+      pages.map((p) => el('option', { value: p, selected: p === page }, `Page ${p}`)));
+    return el('div', { class: 'reader-nav' },
+      el('button', { type: 'button', disabled: prev == null, onclick: () => { location.hash = readerHash(threadKey, prev); } }, '← Previous saved page'),
+      select,
+      el('span', { class: 'muted' }, `of ${last} (${pages.length} saved)`),
+      el('button', { type: 'button', disabled: next == null, onclick: () => { location.hash = readerHash(threadKey, next); } }, 'Next saved page →'),
+      el('a', { href: onlineUrl, target: '_blank', rel: 'noopener' }, 'This page on the forum ↗'),
+      el('a', { href: '#contents/' + encodeURIComponent(threadKey) }, 'Contents'),
+    );
+  };
+  head.replaceChildren(el('h2', {}, t ? t.title : threadKey), nav());
+  foot.replaceChildren(nav());
+
+  if (!posts.length) {
+    box.replaceChildren(el('div', { class: 'empty' }, 'This page is not saved. ', el('a', { href: onlineUrl, target: '_blank', rel: 'noopener' }, 'Open it on the forum'), ' to save it.'));
+    return;
+  }
+
+  // Saved images and attachments for this page
+  const urls = [];
+  posts.forEach((p) => {
+    (p.images || []).forEach((u) => urls.push(u));
+    (p.attachments || []).forEach((a) => { urls.push(a.url); if (a.thumb) urls.push(a.thumb); });
+  });
+  const files = await TKDB.getFiles(Array.from(new Set(urls)));
+  const fileMap = new Map();
+  files.forEach((rec, url) => {
+    const obj = URL.createObjectURL(rec.blob);
+    state.objectUrls.push(obj);
+    fileMap.set(url, obj);
+  });
+
+  const frag = document.createDocumentFragment();
+  for (const p of posts) {
+    const bm = state.bookmarks.get(p.key);
+    const article = el('article', { class: 'post', id: 'post-' + p.postId });
+    const rerenderNote = () => renderReader(threadKey, page, p.postId);
+    article.append(el('div', { class: 'post-head' },
+      el('span', { class: 'num' }, `#${p.postNumber || '?'}`),
+      el('strong', {}, p.author),
+      el('span', { class: 'muted' }, fmtDate(p.datetime, true)),
+      bm ? (bm.tags || []).map((tg) => el('span', { class: 'tag' }, tg)) : null,
+      el('span', { class: 'right' },
+        p.reactions ? el('span', { class: 'muted', title: p.reactions }, '👍') : null,
+        el('a', { href: p.url, target: '_blank', rel: 'noopener' }, 'on forum ↗'),
+        starButton(p, rerenderNote)),
+    ));
+    if (bm && bm.note) article.append(el('div', { class: 'post-note' }, bm.note));
+    const body = el('div', { class: 'post-body' });
+    sanitizeInto(body, p.html || esc(p.text), fileMap);
+    article.append(body);
+    if (p.attachments && p.attachments.length) {
+      const att = el('div', { class: 'attachments' });
+      for (const a of p.attachments) {
+        const local = fileMap.get(a.url);
+        const thumb = (a.thumb && fileMap.get(a.thumb)) || (local && /\.(png|jpe?g|gif|webp)$/i.test(a.name) ? local : null);
+        att.append(el('a', { href: local || a.url, target: '_blank', rel: 'noopener', download: local && !thumb ? a.name : null },
+          thumb ? el('img', { src: thumb, alt: '' }) : el('span', {}, '📎'),
+          el('span', {}, a.name),
+          el('span', { class: local ? 'offline' : 'muted' }, local ? 'saved' : 'online only')));
+      }
+      article.append(att);
+    }
+    frag.append(article);
+  }
+  box.replaceChildren(frag);
+
+  if (postId) {
+    const target = document.getElementById('post-' + postId);
+    if (target) {
+      target.classList.add('highlight');
+      target.scrollIntoView({ block: 'start' });
+    }
+  } else {
+    window.scrollTo(0, 0);
+  }
+}
+
+/* ---------- table of contents ---------- */
+
+function tocData(threadKey) {
+  const list = Array.from(state.bookmarks.values()).filter((b) => b.threadKey === threadKey);
+  const groups = new Map();
+  for (const b of list) {
+    const tags = b.tags && b.tags.length ? b.tags : ['Untagged'];
+    for (const t of tags) {
+      if (!groups.has(t)) groups.set(t, []);
+      groups.get(t).push(b);
+    }
+  }
+  const ordered = Array.from(groups.entries()).sort((a, b) => {
+    if (a[0] === 'Untagged') return 1;
+    if (b[0] === 'Untagged') return -1;
+    return a[0].localeCompare(b[0]);
+  });
+  ordered.forEach(([, items]) => items.sort((a, b) => (a.postNumber || 0) - (b.postNumber || 0)));
+  return { list, groups: ordered };
+}
+
+function renderContents(threadKey) {
+  const select = $('#toc-thread');
+  fillThreadSelect(select);
+  if (threadKey) select.value = threadKey;
+  const key = select.value;
+  const box = $('#toc');
+  box.textContent = '';
+  $('#toc-msg').textContent = '';
+  if (!key) {
+    box.append(el('div', { class: 'empty' }, 'No threads yet.'));
+    return;
+  }
+  const { list, groups } = tocData(key);
+  if (!list.length) {
+    box.append(el('div', { class: 'empty' }, 'No bookmarks in this thread yet. Click ☆ on a post, on the forum or in the reader, to add one.'));
+    return;
+  }
+  for (const [tag, items] of groups) {
+    box.append(el('div', { class: 'toc-group' },
+      el('h3', {}, `${tag} (${items.length})`),
+      el('ol', {}, items.map((b) => el('li', {},
+        el('a', { href: readerHash(b.threadKey, b.page, b.postId) }, `#${b.postNumber || '?'}`), ' ',
+        el('strong', {}, b.author), ' ',
+        el('span', { class: 'muted' }, fmtDate(b.datetime)), ' ',
+        el('a', { href: b.url, target: '_blank', rel: 'noopener' }, '↗'), ' — ',
+        b.note ? el('span', { class: 'toc-note' }, b.note) : el('span', { class: 'toc-excerpt' }, (b.excerpt || '').slice(0, 160) + ((b.excerpt || '').length > 160 ? '…' : '')),
+      ))),
+    ));
+  }
+}
+
+function tocHtml(threadKey) {
+  const { groups } = tocData(threadKey);
+  const title = threadTitle(threadKey);
+  const t = state.threads.get(threadKey);
+  const sections = groups.map(([tag, items]) => `
+  <h2>${esc(tag)}</h2>
+  <ol>${items.map((b) => `
+    <li><a href="${esc(b.url)}">#${esc(b.postNumber || '?')}</a> <strong>${esc(b.author)}</strong> <span class="d">${esc(fmtDate(b.datetime))}</span> — ${b.note ? esc(b.note) : '<span class="x">' + esc((b.excerpt || '').slice(0, 200)) + '</span>'}</li>`).join('')}
+  </ol>`).join('');
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Index: ${esc(title)}</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:860px;margin:30px auto;padding:0 20px;color:#1f2933}
+h1{font-size:24px}h2{font-size:18px;border-bottom:1px solid #d9e0e6;padding-bottom:4px;margin-top:28px}
+li{margin:5px 0}.d{color:#61707d;font-size:14px}.x{color:#61707d}a{color:#2f5d8a}</style></head>
+<body><h1>Index: ${esc(title)}</h1>
+<p>${t && t.url ? `<a href="${esc(t.url)}">Thread on the forum</a> · ` : ''}Made with Thread Keeper on ${esc(new Date().toLocaleDateString())}</p>
+${sections}
+</body></html>`;
+}
+
+function tocBBCode(threadKey) {
+  const { groups } = tocData(threadKey);
+  const lines = [`[B]Index: ${threadTitle(threadKey)}[/B]`, ''];
+  for (const [tag, items] of groups) {
+    lines.push(`[B]${tag}[/B]`, '[LIST]');
+    for (const b of items) {
+      const desc = b.note || (b.excerpt || '').replace(/\s+/g, ' ').slice(0, 120);
+      lines.push(`[*][URL='${b.url}']#${b.postNumber || '?'}[/URL] ${b.author}${b.datetime ? ' (' + b.datetime.slice(0, 10) + ')' : ''} — ${desc}`);
+    }
+    lines.push('[/LIST]', '');
+  }
+  return lines.join('\n');
+}
+
+/* ---------- saved pages and snapshots ---------- */
+
+let pagesCache = [];
+
+async function renderPages() {
+  pagesCache = (await TKDB.getAll('pages')).sort((a, b) => b.savedAt - a.savedAt);
+  drawPages();
+}
+
+function drawPages() {
+  const f = $('#pages-filter').value.trim().toLowerCase();
+  const rows = pagesCache.filter((p) => !f || (p.title || '').toLowerCase().includes(f) || p.url.toLowerCase().includes(f));
+  $('#pages-count').textContent = `${rows.length.toLocaleString()} pages`;
+  const body = $('#pages-body');
+  body.textContent = '';
+  for (const p of rows.slice(0, 1000)) {
+    body.append(el('tr', {},
+      el('td', {},
+        el('div', {}, (p.title || '(untitled)') + (p.page ? ` · page ${p.page}` : '')),
+        el('div', { class: 'url' }, p.url)),
+      el('td', {}, fmtDate(new Date(p.savedAt).toISOString(), true)),
+      el('td', {}, p.postCount || ''),
+      el('td', {}, fmtSize(p.size)),
+      el('td', {},
+        p.threadKey ? el('a', { href: readerHash(p.threadKey, p.page) }, 'Reader') : null, ' ',
+        p.hasSnapshot ? el('a', { href: '#snapshot/' + encodeURIComponent(p.url) }, 'Full page') : null, ' ',
+        el('a', { href: p.url, target: '_blank', rel: 'noopener' }, 'Online ↗')),
+    ));
+  }
+  if (rows.length > 1000) body.append(el('tr', {}, el('td', { colspan: 5, class: 'muted' }, 'Showing the newest 1,000. Use the filter to narrow down.')));
+}
+
+async function renderSnapshot(url) {
+  const rec = await TKDB.get('snapshots', url);
+  const meta = await TKDB.get('pages', url);
+  const frame = $('#snapshot-frame');
+  $('#snapshot-head').replaceChildren(
+    el('strong', {}, meta ? meta.title : url),
+    el('span', { class: 'muted' }, meta ? 'saved ' + fmtDate(new Date(meta.savedAt).toISOString(), true) : ''),
+    meta && meta.threadKey ? el('a', { href: readerHash(meta.threadKey, meta.page) }, 'Open in reader') : null,
+    el('a', { href: url, target: '_blank', rel: 'noopener' }, 'Open the live page ↗'),
+    el('span', { class: 'muted' }, 'The page’s own style and images load only when you are online; use the reader for offline images.'),
+  );
+  frame.srcdoc = rec ? rec.html : '<p style="font-family:sans-serif">No full-page copy was saved for this page.</p>';
+}
+
+/* ---------- settings ---------- */
+
+async function renderSettings() {
+  const s = await getSettings();
+  $('#s-capture').checked = s.capture;
+  $('#s-sites').value = s.sites.join('\n');
+  $('#s-snapshots').checked = s.snapshots;
+  $('#s-files').checked = s.saveFiles;
+  $('#s-maxmb').value = s.maxFileMB;
+  const counts = await TKDB.counts();
+  let usage = '';
+  if (navigator.storage && navigator.storage.estimate) {
+    const est = await navigator.storage.estimate();
+    usage = ` · about ${fmtSize(est.usage)} used`;
+  }
+  $('#storage-info').textContent = `${counts.threads} threads, ${counts.pages} pages, ${counts.posts.toLocaleString()} posts, ${counts.bookmarks} bookmarks, ${counts.files} images and attachments${usage}.`;
+}
+
+/* ---------- routing ---------- */
+
+async function route() {
+  const hash = location.hash.slice(1) || 'search';
+  const [view, ...rest] = hash.split('/');
+  $$('.view').forEach((v) => v.classList.remove('active'));
+  $$('.top nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === view || (view === 'reader' && a.dataset.view === 'threads') || (view === 'snapshot' && a.dataset.view === 'pages')));
+  const section = $('#view-' + view) || $('#view-search');
+  section.classList.add('active');
+  await loadMeta();
+
+  switch (view) {
+    case 'threads': await renderThreads(); break;
+    case 'reader': await renderReader(decodeURIComponent(rest[0] || ''), parseInt(rest[1] || '1', 10), rest[2]); break;
+    case 'contents': renderContents(rest[0] ? decodeURIComponent(rest[0]) : null); break;
+    case 'pages': await renderPages(); break;
+    case 'snapshot': await renderSnapshot(decodeURIComponent(rest.join('/'))); break;
+    case 'settings': await renderSettings(); break;
+    default:
+      fillThreadSelect($('#f-thread'), { all: 'All threads' });
+      if (state.pendingThread) { $('#f-thread').value = state.pendingThread; state.pendingThread = null; }
+      await loadPosts();
+      runSearch();
+      $('#q').focus();
+  }
+}
+
+/* ---------- wiring ---------- */
+
+function wire() {
+  $('#search-form').addEventListener('submit', (e) => { e.preventDefault(); runSearch(); });
+  let timer;
+  $('#q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(runSearch, 250); });
+  ['#f-thread', '#f-sort', '#f-bm', '#f-att', '#f-img'].forEach((s) => $(s).addEventListener('change', runSearch));
+  $('#more').addEventListener('click', showMoreResults);
+
+  $('#toc-thread').addEventListener('change', (e) => { location.hash = '#contents/' + encodeURIComponent(e.target.value); });
+  $('#toc-export-html').addEventListener('click', () => {
+    const key = $('#toc-thread').value;
+    if (key) download('index-' + safeName(threadTitle(key)) + '.html', tocHtml(key), 'text/html');
+  });
+  $('#toc-copy-bbcode').addEventListener('click', async () => {
+    const key = $('#toc-thread').value;
+    if (!key) return;
+    await navigator.clipboard.writeText(tocBBCode(key));
+    $('#toc-msg').textContent = 'Copied. Paste it into a forum post.';
+  });
+
+  $('#pages-filter').addEventListener('input', drawPages);
+
+  $('#settings-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const sites = $('#s-sites').value.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+    await browser.storage.local.set({
+      settings: {
+        capture: $('#s-capture').checked,
+        sites,
+        snapshots: $('#s-snapshots').checked,
+        saveFiles: $('#s-files').checked,
+        maxFileMB: Math.max(1, parseInt($('#s-maxmb').value, 10) || 15),
+      },
+    });
+    $('#settings-msg').textContent = 'Saved. Reload open forum tabs for the change to apply there.';
+  });
+
+  $('#export-bookmarks').addEventListener('click', async () => {
+    download('thread-keeper-bookmarks-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(await TKDB.exportData(false), null, 1), 'application/json');
+  });
+  $('#export-full').addEventListener('click', async () => {
+    $('#backup-msg').textContent = 'Preparing…';
+    download('thread-keeper-backup-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(await TKDB.exportData(true)), 'application/json');
+    $('#backup-msg').textContent = '';
+  });
+  $('#import-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const r = await TKDB.importData(JSON.parse(await file.text()));
+      $('#backup-msg').textContent = `Imported ${r.bookmarks} bookmarks, ${r.threads} threads, ${r.posts} posts.`;
+      await loadMeta();
+      await loadPosts(true);
+    } catch (err) {
+      $('#backup-msg').textContent = 'Could not import: ' + err.message;
+    }
+    e.target.value = '';
+  });
+  $('#clear-all').addEventListener('click', async () => {
+    if (!confirm('Delete ALL saved pages, posts, files and bookmarks? This cannot be undone. Export your bookmarks first if you want to keep them.')) return;
+    await TKDB.clearAll();
+    state.posts = [];
+    await route();
+  });
+
+  window.addEventListener('hashchange', route);
+}
+
+wire();
+route();

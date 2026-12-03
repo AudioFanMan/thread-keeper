@@ -1,0 +1,193 @@
+/* Thread Keeper: reads posts out of a XenForo 2 thread page (diyAudio uses XenForo). */
+(function (root) {
+  'use strict';
+
+  const BLOCK_TAGS = new Set(['P', 'DIV', 'LI', 'BLOCKQUOTE', 'TR', 'H1', 'H2', 'H3', 'H4', 'PRE', 'UL', 'OL', 'TABLE']);
+
+  /** Recognise /threads/some-title.12345/page-6 (and /threads/12345/ or /threads/x.12345/post-99). */
+  function parseThreadUrl(url) {
+    let u;
+    try { u = new URL(url); } catch (e) { return null; }
+    const m = u.pathname.match(/\/threads\/(?:([^/]+)\.)?(\d+)(?:\/|$)(?:page-(\d+))?/);
+    if (!m) return null;
+    const prefix = u.pathname.slice(0, u.pathname.indexOf(m[0]));
+    return {
+      host: u.hostname,
+      threadId: m[2],
+      urlPage: m[3] ? parseInt(m[3], 10) : null,
+      threadUrl: u.origin + prefix + '/threads/' + (m[1] ? m[1] + '.' : '') + m[2] + '/',
+    };
+  }
+
+  function absolute(href, base) {
+    try { return new URL(href, base).href; } catch (e) { return href; }
+  }
+
+  function toInt(s) {
+    const n = parseInt(String(s || '').replace(/[^\d]/g, ''), 10);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  /** Plain text of an element with line breaks kept, without quoted posts. */
+  function plainText(el, dropQuotes) {
+    const clone = el.cloneNode(true);
+    if (dropQuotes) clone.querySelectorAll('blockquote, .bbCodeBlock--quote').forEach((n) => n.remove());
+    clone.querySelectorAll('.bbCodeBlock-expandLink, .bbCodeBlock-shrinkLink, script, style').forEach((n) => n.remove());
+    const doc = clone.ownerDocument;
+    // Collapse the HTML source's own line breaks first; <br> and block ends then become the real ones.
+    const walker = doc.createTreeWalker(clone, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.parentElement || !n.parentElement.closest('pre, code')) n.nodeValue = n.nodeValue.replace(/\s+/g, ' ');
+    }
+    clone.querySelectorAll('br').forEach((n) => n.replaceWith(doc.createTextNode('\n')));
+    clone.querySelectorAll('*').forEach((n) => {
+      if (BLOCK_TAGS.has(n.tagName)) n.append(doc.createTextNode('\n'));
+    });
+    return clone.textContent
+      .replace(/[ \t ]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  /** Copy of the post body with absolute links and image addresses, ready to store. */
+  function cleanBodyHtml(body, base) {
+    const clone = body.cloneNode(true);
+    clone.querySelectorAll('script, style, noscript, .bbCodeBlock-expandLink, .bbCodeBlock-shrinkLink').forEach((n) => n.remove());
+    clone.querySelectorAll('[href]').forEach((n) => n.setAttribute('href', absolute(n.getAttribute('href'), base)));
+    clone.querySelectorAll('img').forEach((img) => {
+      const src = img.getAttribute('data-src') || img.getAttribute('data-url') || img.getAttribute('src');
+      if (src) img.setAttribute('src', absolute(src, base));
+      img.removeAttribute('data-src');
+      img.removeAttribute('srcset');
+    });
+    return clone.innerHTML.trim();
+  }
+
+  function parsePost(el, base, threadUrl) {
+    const contentId = el.getAttribute('data-content') || el.id || '';
+    const idMatch = contentId.match(/post-(\d+)/);
+    if (!idMatch) return null;
+    const postId = idMatch[1];
+
+    const nameEl = el.querySelector('.message-name, .username');
+    const author = (el.getAttribute('data-author') || (nameEl && nameEl.textContent) || '').trim();
+
+    const timeEl = el.querySelector('.message-attribution time, time.u-dt, time');
+    let datetime = null;
+    if (timeEl) {
+      const ts = toInt(timeEl.getAttribute('data-timestamp')) || toInt(timeEl.getAttribute('data-time'));
+      if (ts) datetime = new Date(ts * 1000).toISOString();
+      else if (timeEl.getAttribute('datetime')) {
+        const d = new Date(timeEl.getAttribute('datetime'));
+        if (!isNaN(d)) datetime = d.toISOString();
+      }
+    }
+
+    let postNumber = null;
+    for (const a of el.querySelectorAll('.message-attribution-opposite a, .message-attribution a')) {
+      const m = a.textContent.match(/#\s*([\d,.]+)/);
+      if (m) { postNumber = toInt(m[1]); break; }
+    }
+
+    let url = threadUrl + 'post-' + postId;
+    const link = el.querySelector('.message-attribution a[href*="post-' + postId + '"]');
+    if (link) url = absolute(link.getAttribute('href'), base);
+
+    const body = el.querySelector('.message-body .bbWrapper') || el.querySelector('.bbWrapper');
+    const text = body ? plainText(body, true) : '';
+    const html = body ? cleanBodyHtml(body, base) : '';
+
+    const images = [];
+    if (body) {
+      for (const img of body.querySelectorAll('img')) {
+        if (img.classList.contains('smilie') || /smilies|emoji/i.test(img.className)) continue;
+        const src = img.getAttribute('data-src') || img.getAttribute('data-url') || img.getAttribute('src');
+        if (!src || src.startsWith('data:')) continue;
+        const abs = absolute(src, base);
+        if (!images.includes(abs)) images.push(abs);
+      }
+    }
+
+    const attachments = [];
+    const seen = new Set();
+    const attLinks = el.querySelectorAll('.message-attachments a[href*="/attachments/"], .bbWrapper a[href*="/attachments/"]');
+    for (const a of attLinks) {
+      const href = absolute(a.getAttribute('href'), base);
+      if (seen.has(href)) continue;
+      seen.add(href);
+      const li = a.closest('li') || a;
+      const nameNode = li.querySelector('.file-name');
+      let name = (nameNode && (nameNode.getAttribute('title') || nameNode.textContent)) || a.getAttribute('title') || a.textContent;
+      name = (name || '').trim() || decodeURIComponent(href.split('/attachments/')[1] || '').replace(/\.\d+\/?$/, '');
+      const thumb = li.querySelector('img');
+      attachments.push({
+        name,
+        url: href,
+        thumb: thumb ? absolute(thumb.getAttribute('data-src') || thumb.getAttribute('src'), base) : null,
+      });
+    }
+
+    const quotes = [];
+    if (body) {
+      for (const q of body.querySelectorAll('.bbCodeBlock--quote')) {
+        const src = (q.getAttribute('data-source') || '').match(/post:\s*(\d+)/);
+        quotes.push({ author: q.getAttribute('data-quote') || '', postId: src ? src[1] : null });
+      }
+    }
+
+    const reactionsEl = el.querySelector('.reactionsBar-link, .reactionsBar');
+    const reactions = reactionsEl ? reactionsEl.textContent.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+
+    return { postId, postNumber, author, datetime, url, text, html, images, attachments, quotes, reactions };
+  }
+
+  /**
+   * Parse a XenForo thread page. Returns null when the page is not a thread page with posts.
+   */
+  function parse(doc, url) {
+    const info = parseThreadUrl(url);
+    if (!info) return null;
+    const base = (doc.baseURI && doc.baseURI !== 'about:blank') ? doc.baseURI : url;
+
+    const els = Array.from(new Set(doc.querySelectorAll('article.message--post, article.message[data-content^="post-"]')));
+    const posts = [];
+    for (const el of els) {
+      const p = parsePost(el, base, info.threadUrl);
+      if (p) posts.push(p);
+    }
+    if (!posts.length) return null;
+
+    const titleEl = doc.querySelector('.p-title-value') || doc.querySelector('h1');
+    const threadTitle = ((titleEl && titleEl.textContent) || doc.title || '').replace(/\s+/g, ' ').trim();
+
+    const current = doc.querySelector('.pageNav-page--current');
+    const page = toInt(current && current.textContent) || info.urlPage || 1;
+
+    let lastPage = page;
+    for (const a of doc.querySelectorAll('.pageNav-main a, .pageNav-page a')) {
+      const n = toInt(a.textContent);
+      if (n && n > lastPage) lastPage = n;
+    }
+    const simple = doc.querySelector('.pageNavSimple-el--current');
+    if (simple) {
+      const m = simple.textContent.match(/of\s*([\d,]+)/i);
+      if (m) lastPage = Math.max(lastPage, toInt(m[1]));
+    }
+
+    return {
+      kind: 'xenforo-thread',
+      host: info.host,
+      threadId: info.threadId,
+      threadKey: info.host + ':' + info.threadId,
+      threadUrl: info.threadUrl,
+      threadTitle,
+      page,
+      lastPage,
+      pageUrl: info.threadUrl + (page > 1 ? 'page-' + page : ''),
+      posts,
+    };
+  }
+
+  root.TKParse = { parse, parseThreadUrl, plainText };
+})(typeof self !== 'undefined' ? self : this);

@@ -1,0 +1,54 @@
+{
+  "manifest_version": 2,
+  "name": "Thread Keeper",
+  "version": "0.1.0",
+  "description": "Saves forum threads as you read them, for offline reading, full-text search, bookmarks and per-thread tables of contents. Built for diyAudio; works on XenForo forums.",
+  "icons": {
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "thread-keeper@local",
+      "strict_min_version": "115.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  },
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "tabs",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "src/db.js",
+      "src/background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "src/parse.js",
+        "src/content.js"
+      ],
+      "css": [
+        "src/content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "browser_action": {
+    "default_title": "Thread Keeper",
+    "default_popup": "popup/popup.html",
+    "default_icon": "icons/icon.svg"
+  }
+}

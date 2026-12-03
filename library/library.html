@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Thread Keeper library</title>
+  <link rel="stylesheet" href="library.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">★ Thread Keeper</div>
+    <nav>
+      <a href="#search" data-view="search">Search</a>
+      <a href="#threads" data-view="threads">Threads</a>
+      <a href="#contents" data-view="contents">Contents</a>
+      <a href="#pages" data-view="pages">Saved pages</a>
+      <a href="#settings" data-view="settings">Settings</a>
+    </nav>
+    <div id="totals" class="totals"></div>
+  </header>
+
+  <main>
+    <!-- Search -->
+    <section id="view-search" class="view">
+      <form id="search-form" class="searchbar">
+        <input id="q" type="search" autocomplete="off"
+               placeholder='Search saved posts, e.g. tweeter "notch filter" author:name tag:schematic'>
+        <button type="submit">Search</button>
+      </form>
+      <div class="filters">
+        <label>Thread <select id="f-thread"><option value="">All threads</option></select></label>
+        <label>Sort <select id="f-sort">
+          <option value="relevance">Best match</option>
+          <option value="oldest">Oldest first</option>
+          <option value="newest">Newest first</option>
+        </select></label>
+        <label class="check"><input type="checkbox" id="f-bm"> Bookmarked only</label>
+        <label class="check"><input type="checkbox" id="f-att"> With attachments</label>
+        <label class="check"><input type="checkbox" id="f-img"> With images</label>
+      </div>
+      <p id="search-summary" class="muted"></p>
+      <ol id="results" class="results"></ol>
+      <button id="more" class="more" hidden>Show more results</button>
+    </section>
+
+    <!-- Threads -->
+    <section id="view-threads" class="view">
+      <h2>Saved threads</h2>
+      <p class="muted">Each square is one page of the thread. Filled squares are saved and open offline; empty squares open the page on the forum, and Thread Keeper saves it when you visit.</p>
+      <div id="thread-list"></div>
+    </section>
+
+    <!-- Reader -->
+    <section id="view-reader" class="view">
+      <div id="reader-head" class="reader-head"></div>
+      <div id="reader-posts"></div>
+      <div id="reader-foot" class="reader-nav"></div>
+    </section>
+
+    <!-- Contents -->
+    <section id="view-contents" class="view">
+      <h2>Table of contents</h2>
+      <p class="muted">Your bookmarks grouped by tag. Export it as a web page, or copy it as BBCode to post an index on the forum.</p>
+      <div class="toolbar">
+        <label>Thread <select id="toc-thread"></select></label>
+        <button id="toc-export-html">Download as web page</button>
+        <button id="toc-copy-bbcode">Copy as BBCode</button>
+        <span id="toc-msg" class="muted"></span>
+      </div>
+      <div id="toc"></div>
+    </section>
+
+    <!-- Saved pages -->
+    <section id="view-pages" class="view">
+      <h2>Saved pages</h2>
+      <div class="toolbar">
+        <input id="pages-filter" type="search" placeholder="Filter by title or address">
+        <span id="pages-count" class="muted"></span>
+      </div>
+      <table class="pages">
+        <thead><tr><th>Page</th><th>Saved</th><th>Posts</th><th>Size</th><th></th></tr></thead>
+        <tbody id="pages-body"></tbody>
+      </table>
+    </section>
+
+    <!-- Snapshot -->
+    <section id="view-snapshot" class="view">
+      <div id="snapshot-head" class="snapshot-head"></div>
+      <iframe id="snapshot-frame" sandbox title="Saved copy of the page"></iframe>
+    </section>
+
+    <!-- Settings -->
+    <section id="view-settings" class="view">
+      <h2>Settings</h2>
+      <form id="settings-form" class="settings">
+        <label class="check"><input type="checkbox" id="s-capture"> Save pages automatically on these sites</label>
+        <label>Sites, one per line (each also covers its subdomains)
+          <textarea id="s-sites" rows="4"></textarea></label>
+        <label class="check"><input type="checkbox" id="s-snapshots"> Keep a copy of the whole page (not just the posts)</label>
+        <label class="check"><input type="checkbox" id="s-files"> Download images and attachments in posts, for offline viewing</label>
+        <label>Skip files larger than <input type="number" id="s-maxmb" min="1" max="500" step="1"> MB</label>
+        <button type="submit" class="primary">Save settings</button>
+        <span id="settings-msg" class="muted"></span>
+      </form>
+
+      <h2>Storage</h2>
+      <p id="storage-info" class="muted"></p>
+
+      <h2>Backup and sharing</h2>
+      <div class="toolbar">
+        <button id="export-bookmarks">Export bookmarks</button>
+        <button id="export-full">Export everything (without images)</button>
+        <label class="file-btn">Import a file…<input type="file" id="import-file" accept=".json,application/json" hidden></label>
+        <span id="backup-msg" class="muted"></span>
+      </div>
+      <p class="muted">You can share a bookmarks export with other members: when they import it, the bookmarks are added to theirs, and bookmarks on the same post have their tags combined.</p>
+
+      <h2>Delete</h2>
+      <button id="clear-all" class="danger">Delete all saved data…</button>
+    </section>
+  </main>
+
+  <dialog id="bm-dialog">
+    <form method="dialog" id="bm-form">
+      <h3 id="bm-title"></h3>
+      <label>Tags <small>(comma separated)</small><input id="bm-tags" list="bm-taglist"></label>
+      <datalist id="bm-taglist"></datalist>
+      <label>Note<textarea id="bm-note" rows="3"></textarea></label>
+      <div class="dialog-actions">
+        <button value="save" class="primary">Save</button>
+        <button value="remove" id="bm-remove" class="danger">Remove bookmark</button>
+        <button value="cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="../src/db.js"></script>
+  <script src="library.js"></script>
+</body>
+</html>

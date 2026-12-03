@@ -1,0 +1,65 @@
+# Thread Keeper
+
+A Firefox add-on for reading long forum threads such as diyAudio's mega-threads. It saves every thread page you read, so you can:
+
+- **read offline**, including the images and attachments (schematics, PDFs) in posts
+- **search** everything you've read, by words, exact phrases, author or tag
+- **bookmark** any post with a ☆ button, adding tags and a note
+- **build a table of contents** for a thread from your bookmarks, then download it as a web page or copy it as BBCode to post on the forum
+- **see which pages you've read**: a map of the thread with one square per page
+
+Everything stays in your browser. Nothing is sent anywhere, and the add-on only saves pages you open yourself; it never crawls the forum.
+
+## Install
+
+### Try it (removed when Firefox restarts)
+1. Open `about:debugging#/runtime/this-firefox` in Firefox.
+2. Click **Load Temporary Add-on…** and choose `thread-keeper.xpi` (or `manifest.json` in this folder).
+
+### Keep it installed
+Release Firefox only keeps add-ons that Mozilla has signed. Signing is free, and the add-on doesn't have to be listed publicly:
+1. Create an account at <https://addons.mozilla.org/developers/>.
+2. Choose **Submit a New Add-on → On your own**, then upload `thread-keeper.xpi`.
+3. Install the signed `.xpi` it gives back. You can share that file with other forum members.
+
+Or use Firefox Developer Edition or Nightly: set `xpinstall.signatures.required` to `false` in `about:config`, then open the `.xpi` file.
+
+## Use
+
+1. Open a thread on diyAudio. A note at the bottom right says "Saved page 12 of 700 · 20 posts", and the toolbar icon shows the post count.
+2. Click **☆** next to a post's number to bookmark it. Add tags such as `schematic, BOM, rev C` and a note.
+3. Click the toolbar icon, then **Open library**:
+   - **Search**: try `notch filter`, `"port tuning"`, `author:name`, `tag:schematic` or `-offtopic`. You can also filter by thread, by bookmarked posts, or by posts with attachments or images.
+   - **Threads**: one square per page. Blue squares are saved and open in the offline reader; grey squares open that page on the forum, where it is saved as you read it.
+   - **Contents**: your bookmarks grouped by tag. **Download as web page** or **Copy as BBCode**.
+   - **Saved pages**: every saved page, including the full copy of each page.
+   - **Settings**: which sites to save (diyaudio.com by default; any XenForo forum works), whether to keep full-page copies and download files, and a size limit for files. Also export and import of bookmarks, for backups or for sharing an index with others.
+
+## Notes
+
+- Disk use: a fully read 700-page thread with images can take a few hundred MB. Turn off full-page copies or file downloads in Settings to save space. Firefox keeps the data until you delete it in Settings or uninstall the add-on.
+- Attachments that require you to be logged in are saved only when you are logged in.
+- If the forum shows its "Validating browser…" check, the page isn't saved. It is saved once the real page loads.
+- Bookmarks you import from someone else work straight away: links go to the posts on the forum even if you haven't saved those pages.
+
+## For developers
+
+- `src/parse.js` reads posts from XenForo 2 thread pages
+- `src/content.js` saves the page and adds the ☆ buttons
+- `src/background.js` stores pages and downloads files
+- `src/db.js` handles storage (IndexedDB)
+- `library/` holds the search, reader and table-of-contents page
+- `popup/` holds the toolbar menu
+
+Tests run the real scripts in Chromium against a sample thread page, with no network:
+
+```bash
+node test/run-tests.js
+```
+
+Lint and build with Mozilla's tool:
+
+```bash
+npx web-ext lint --ignore-files "test/**"
+npx web-ext build --ignore-files "test/**" "*.xpi"
+```

@@ -1,0 +1,214 @@
+/* End-to-end test: runs the extension's real scripts in Chromium against a sample XenForo thread page.
+   The forum is simulated: no request leaves this machine. Usage: node test/run-tests.js [screenshot-dir] */
+const { chromium } = require('playwright');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const SHOTS = process.argv[2] || null;
+const ORIGIN = 'https://www.diyaudio.com';
+const THREAD = ORIGIN + '/community/threads/sample-speaker-build-thread.12345/';
+const LIB = ORIGIN + '/__ext/library/library.html';
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+
+let failures = 0;
+function check(name, cond, detail) {
+  console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond || detail === undefined ? '' : '  → ' + JSON.stringify(detail)));
+  if (!cond) failures++;
+}
+
+const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' };
+
+(async () => {
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 });
+  await context.addInitScript({ path: path.join(__dirname, 'mock-browser.js') });
+  const requests = [];
+  await context.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url.href);
+    if (url.origin !== ORIGIN) return route.fulfill({ status: 404, body: '' });
+    if (url.pathname.startsWith('/__ext/')) {
+      const file = path.join(ROOT, url.pathname.slice('/__ext/'.length));
+      if (!file.startsWith(ROOT) || !fs.existsSync(file)) return route.fulfill({ status: 404, body: '' });
+      return route.fulfill({ status: 200, contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
+    }
+    if (url.pathname.startsWith('/community/threads/')) {
+      return route.fulfill({ status: 200, contentType: 'text/html', body: fs.readFileSync(path.join(__dirname, 'fixture-thread.html')) });
+    }
+    if (url.pathname.endsWith('.png')) return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
+    if (url.pathname.startsWith('/community/attachments/')) {
+      return route.fulfill({ status: 200, contentType: 'application/pdf', headers: { 'content-disposition': 'attachment; filename="crossover-revC.pdf"' }, body: '%PDF-1.4 test' });
+    }
+    return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
+  });
+
+  /* ---- 1. URL parsing ---- */
+  const page = await context.newPage();
+  page.on('pageerror', (e) => check('no page errors', false, e.message));
+  await page.goto(THREAD + 'page-3');
+  for (const f of ['src/db.js', 'src/background.js', 'src/parse.js']) await page.addScriptTag({ url: ORIGIN + '/__ext/' + f });
+  const urls = await page.evaluate(() => [
+    TKParse.parseThreadUrl('https://www.diyaudio.com/community/threads/the-elsinore-project-thread.97043/'),
+    TKParse.parseThreadUrl('https://www.diyaudio.com/community/threads/the-elsinore-project-thread.97043/page-712'),
+    TKParse.parseThreadUrl('https://www.diyaudio.com/community/threads/the-elsinore-project-thread.97043/post-7654321'),
+    TKParse.parseThreadUrl('https://www.diyaudio.com/community/forums/multi-way.7/'),
+  ]);
+  check('thread URL: id', urls[0].threadId === '97043', urls[0]);
+  check('thread URL: base address', urls[0].threadUrl === 'https://www.diyaudio.com/community/threads/the-elsinore-project-thread.97043/', urls[0]);
+  check('thread URL: page number', urls[1].urlPage === 712, urls[1]);
+  check('thread URL: post link', urls[2].threadId === '97043' && urls[2].urlPage === null, urls[2]);
+  check('forum list is not a thread', urls[3] === null);
+
+  /* ---- 2. Parsing the sample page ---- */
+  const parsed = await page.evaluate(() => TKParse.parse(document, location.href));
+  check('finds 3 posts', parsed.posts.length === 3, parsed.posts.length);
+  check('thread title', parsed.threadTitle === 'Design Sample Speaker Build Thread', parsed.threadTitle);
+  check('page 3 of 41', parsed.page === 3 && parsed.lastPage === 41, [parsed.page, parsed.lastPage]);
+  const [p1, p2, p3] = parsed.posts;
+  check('post number, author, id', p1.postNumber === 41 && p1.author === 'SampleDesigner' && p1.postId === '1000041', p1);
+  check('post date', p1.datetime === '2008-03-14T13:30:00.000Z', p1.datetime);
+  check('permalink', p1.url === THREAD + 'post-1000041', p1.url);
+  check('text keeps line breaks', /notch filter at 3\.2 kHz\.\nParts list/.test(p1.text), p1.text);
+  check('image found, smiley skipped', p1.images.length === 1 && p1.images[0].endsWith('1001-crossover-revc.png'), p1.images);
+  check('attachment found', p1.attachments.length === 1 && p1.attachments[0].name === 'crossover-revC.pdf', p1.attachments);
+  check('reactions', /12 others/.test(p1.reactions), p1.reactions);
+  check('quote left out of text', !p2.text.includes('revision C') && p2.text.startsWith('Thanks!'), p2.text);
+  check('quote recorded', p2.quotes[0].author === 'SampleDesigner' && p2.quotes[0].postId === '1000041', p2.quotes);
+  check('"Click to expand" removed', !p2.html.includes('Click to expand'), p2.html);
+  check('stored links are absolute', p1.html.includes('src="https://www.diyaudio.com/community/data/attachments/1/1001-crossover-revc.png"'));
+  check('post without data-author', p3.author === 'QuietReader' && p3.postNumber === 43, p3);
+
+  /* ---- 3. Content script: saving and bookmark buttons ---- */
+  await page.addStyleTag({ url: ORIGIN + '/__ext/src/content.css' });
+  await page.addScriptTag({ url: ORIGIN + '/__ext/src/content.js' });
+  await page.waitForSelector('.tk-toast');
+  check('saved notice', (await page.textContent('.tk-toast')).includes('Saved page 3 of 41 · 3 posts'));
+  check('3 star buttons', (await page.locator('.tk-star').count()) === 3);
+  check('toolbar badge shows post count', (await page.evaluate(() => window.__tkBadges)).includes('3'));
+
+  async function bookmark(postId, tags, note) {
+    await page.click(`[data-content="post-${postId}"] .tk-star`);
+    await page.fill('.tk-pop .tk-tags', tags);
+    await page.fill('.tk-pop .tk-note', note);
+    if (SHOTS && postId === '1000041') await page.screenshot({ path: path.join(SHOTS, '1-forum-bookmark.png'), clip: { x: 0, y: 150, width: 1200, height: 520 } });
+    await page.click('.tk-pop .tk-save');
+    await page.waitForFunction((id) => document.querySelector(`[data-content="post-${id}"] .tk-star`).textContent === '★', postId);
+  }
+  await bookmark('1000041', 'schematic, BOM', 'Rev C crossover + parts list');
+  await bookmark('1000042', 'measurements', '');
+  check('star turns on', (await page.textContent('[data-content="post-1000041"] .tk-star')) === '★');
+
+  // Wait for the image and PDF downloads
+  let counts;
+  for (let i = 0; i < 40; i++) {
+    counts = await page.evaluate(() => TKDB.counts());
+    if (counts.files >= 2) break;
+    await page.waitForTimeout(100);
+  }
+  check('image and attachment saved', counts.files === 2, counts);
+  check('page, thread, posts, bookmarks stored', counts.pages === 1 && counts.threads === 1 && counts.posts === 3 && counts.bookmarks === 2, counts);
+  const snap = await page.evaluate(async () => (await TKDB.getAll('snapshots'))[0]);
+  check('snapshot has no scripts or extension buttons', !/<script/i.test(snap.html) && !snap.html.includes('tk-star'));
+  check('snapshot keeps the page address', snap.html.includes('<base href="https://www.diyaudio.com/community/threads/sample-speaker-build-thread.12345/page-3">'));
+  const pdf = await page.evaluate(async () => {
+    const f = (await TKDB.getAll('files')).find((x) => x.type === 'application/pdf');
+    return f && { name: f.name, size: f.size };
+  });
+  check('attachment file name kept', pdf && pdf.name === 'crossover-revC.pdf', pdf);
+
+  // Visiting again must not duplicate anything
+  await page.reload();
+  for (const f of ['src/db.js', 'src/background.js', 'src/parse.js', 'src/content.js']) await page.addScriptTag({ url: ORIGIN + '/__ext/' + f });
+  await page.waitForSelector('.tk-toast');
+  counts = await page.evaluate(() => TKDB.counts());
+  check('revisit does not duplicate', counts.posts === 3 && counts.pages === 1, counts);
+  check('bookmarks show after revisit', (await page.textContent('[data-content="post-1000041"] .tk-star')) === '★');
+
+  /* ---- 4. Library ---- */
+  const lib = await context.newPage();
+  lib.on('pageerror', (e) => check('no library errors', false, e.message));
+  await lib.goto(LIB + '#search');
+  await lib.waitForSelector('.result');
+  check('search lists all posts', (await lib.textContent('#search-summary')).startsWith('3 of 3'));
+  await lib.fill('#q', 'notch');
+  await lib.waitForFunction(() => document.querySelectorAll('.result').length === 1);
+  check('search finds "notch"', (await lib.innerHTML('.result-snippet')).includes('<mark>notch</mark>'));
+  if (SHOTS) await lib.screenshot({ path: path.join(SHOTS, '2-library-search.png') });
+  await lib.fill('#q', '"port tuning" author:samplebuilder');
+  await lib.waitForFunction(() => document.querySelectorAll('.result').length === 1 && document.querySelector('.result').textContent.includes('SampleBuilder'));
+  check('phrase + author search', true);
+  await lib.fill('#q', 'tag:schematic');
+  await lib.waitForFunction(() => document.querySelectorAll('.result').length === 1 && document.querySelector('.result').textContent.includes('#41'));
+  check('tag search', true);
+  await lib.fill('#q', 'veneer -source');
+  await lib.waitForFunction(() => document.querySelector('#search-summary').textContent.startsWith('0 of'));
+  check('exclude word', true);
+  await lib.fill('#q', '');
+  await lib.check('#f-att');
+  await lib.waitForFunction(() => document.querySelectorAll('.result').length === 1 && document.querySelector('.result').textContent.includes('#41'));
+  check('"with attachments" filter', true);
+
+  await lib.goto(LIB + '#threads');
+  await lib.waitForSelector('.thread-card');
+  check('thread map has 41 pages, 1 saved', (await lib.locator('.coverage a').count()) === 41 && (await lib.locator('.coverage a.have').count()) === 1);
+  check('unsaved page links to forum', (await lib.getAttribute('.coverage a:nth-child(2)', 'href')) === THREAD + 'page-2');
+  if (SHOTS) await lib.screenshot({ path: path.join(SHOTS, '3-library-threads.png') });
+
+  await lib.goto(LIB + '#reader/' + encodeURIComponent('www.diyaudio.com:12345') + '/3/1000042');
+  await lib.waitForSelector('article.post');
+  check('reader shows 3 posts', (await lib.locator('article.post').count()) === 3);
+  check('reader uses saved image', (await lib.getAttribute('#post-1000041 .post-body img', 'src')).startsWith('blob:'));
+  check('reader links saved PDF', (await lib.getAttribute('#post-1000041 .attachments a', 'href')).startsWith('blob:'));
+  check('reader removes unsafe link code', (await lib.getAttribute('#post-1000043 .post-body a', 'href')) === null && (await lib.getAttribute('#post-1000043 .post-body a', 'onclick')) === null);
+  check('reader highlights linked post', await lib.evaluate(() => document.getElementById('post-1000042').classList.contains('highlight')));
+  check('reader shows bookmark note', (await lib.textContent('#post-1000041 .post-note')) === 'Rev C crossover + parts list');
+  if (SHOTS) {
+    await lib.evaluate(() => window.scrollTo(0, 0));
+    await lib.screenshot({ path: path.join(SHOTS, '4-library-reader.png') });
+  }
+
+  await lib.goto(LIB + '#contents/' + encodeURIComponent('www.diyaudio.com:12345'));
+  await lib.waitForSelector('.toc-group');
+  const groups = await lib.$$eval('.toc-group h3', (hs) => hs.map((h) => h.textContent));
+  check('contents grouped by tag', JSON.stringify(groups) === JSON.stringify(['BOM (1)', 'measurements (1)', 'schematic (1)']), groups);
+  if (SHOTS) await lib.screenshot({ path: path.join(SHOTS, '5-library-contents.png') });
+  const bb = await lib.evaluate(() => tocBBCode('www.diyaudio.com:12345'));
+  check('BBCode index', bb.includes("[*][URL='" + THREAD + "post-1000041']#41[/URL] SampleDesigner (2008-03-14) — Rev C crossover + parts list"), bb);
+  const html = await lib.evaluate(() => tocHtml('www.diyaudio.com:12345'));
+  check('web page index', html.includes('<h2>schematic</h2>') && html.includes(THREAD + 'post-1000041'));
+
+  await lib.goto(LIB + '#pages');
+  await lib.waitForSelector('#pages-body tr');
+  check('saved pages list', (await lib.locator('#pages-body tr').count()) === 1);
+  await lib.click('text=Full page');
+  await lib.waitForFunction(() => document.getElementById('snapshot-frame').srcdoc.length > 1000);
+  check('full-page copy opens', true);
+
+  await lib.goto(LIB + '#settings');
+  await lib.waitForFunction(() => document.getElementById('s-sites').value === 'diyaudio.com');
+  check('settings show defaults', true);
+
+  /* ---- 5. Export, import, delete ---- */
+  const r = await lib.evaluate(async () => {
+    const data = await TKDB.exportData(false);
+    await TKDB.deleteThread('www.diyaudio.com:12345');
+    const afterDelete = await TKDB.counts();
+    await TKDB.clearAll();
+    const result = await TKDB.importData(JSON.parse(JSON.stringify(data)));
+    const afterImport = await TKDB.counts();
+    return { afterDelete, result, afterImport };
+  });
+  check('delete thread keeps bookmarks', r.afterDelete.posts === 0 && r.afterDelete.files === 0 && r.afterDelete.pages === 0 && r.afterDelete.snapshots === 0 && r.afterDelete.bookmarks === 2, r.afterDelete);
+  check('import restores bookmarks', r.afterImport.bookmarks === 2 && r.afterImport.threads === 1, r.afterImport);
+  await lib.goto(LIB + '#contents/' + encodeURIComponent('www.diyaudio.com:12345'));
+  await lib.waitForSelector('.toc-group');
+  check('contents work from imported bookmarks alone', (await lib.locator('.toc-group').count()) === 3);
+
+  const outside = requests.filter((u) => !u.startsWith(ORIGIN));
+  check('no requests outside the simulated forum', outside.length === 0, outside);
+
+  await browser.close();
+  console.log(failures ? `\n${failures} FAILED` : '\nAll checks passed');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });
