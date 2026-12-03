@@ -25,7 +25,7 @@
 
   function snapshot() {
     const clone = document.documentElement.cloneNode(true);
-    clone.querySelectorAll('script, iframe, object, embed, link[rel="preload"], link[rel="modulepreload"], .tk-star, .tk-pop, .tk-toast')
+    clone.querySelectorAll('script, iframe, object, embed, link[rel="preload"], link[rel="modulepreload"], .tk-star, .tk-star-li, .tk-star-box, .tk-pop, .tk-toast, .tk-libbtn')
       .forEach((n) => n.remove());
     clone.querySelectorAll('img[data-src]').forEach((img) => img.setAttribute('src', img.getAttribute('data-src')));
     let head = clone.querySelector('head');
@@ -61,28 +61,124 @@
     };
     toast(parsed
       ? `Saved page ${parsed.page}${parsed.lastPage > 1 ? ' of ' + parsed.lastPage : ''} · ${result.posts} posts`
-      : 'Page saved');
-    if (parsed) await addStars(parsed);
+      : 'Page saved', parsed);
+    if (parsed) {
+      addLibraryButton(parsed);
+      try {
+        status.stars = await addStars(parsed);
+      } catch (e) {
+        status.stars = 0;
+        console.error('Thread Keeper: could not add bookmark buttons', e);
+      }
+    }
     return status;
   }
 
   /* ---------- small on-page notice ---------- */
 
-  function toast(text) {
+  function openLibrary(hash) {
+    api.runtime.sendMessage({ type: 'openLibrary', hash: hash || '' });
+  }
+
+  function toast(text, parsed) {
+    document.querySelectorAll('.tk-toast').forEach((n) => n.remove());
     const el = document.createElement('div');
     el.className = 'tk-toast';
-    el.textContent = '★ Thread Keeper: ' + text;
+    el.append('★ Thread Keeper: ' + text + ' ');
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'tk-toast-link';
+    link.textContent = 'Open library';
+    link.addEventListener('click', () => openLibrary(parsed ? 'threads' : 'pages'));
+    el.append(link);
     document.body.appendChild(el);
-    setTimeout(() => el.classList.add('tk-toast--hide'), 2500);
-    setTimeout(() => el.remove(), 3200);
+    // Stays while the pointer is over it, so the link can be clicked.
+    let hideTimer;
+    const hideSoon = () => {
+      hideTimer = setTimeout(() => {
+        el.classList.add('tk-toast--hide');
+        setTimeout(() => el.remove(), 700);
+      }, 4000);
+    };
+    el.addEventListener('mouseenter', () => { clearTimeout(hideTimer); el.classList.remove('tk-toast--hide'); });
+    el.addEventListener('mouseleave', hideSoon);
+    hideSoon();
+  }
+
+  /* ---------- library button (always visible on saved thread pages) ---------- */
+
+  function addLibraryButton(parsed) {
+    if (document.querySelector('.tk-libbtn')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tk-libbtn';
+    btn.textContent = '★ Thread Keeper library';
+    btn.title = 'Search, bookmarks and the table of contents for this thread';
+    btn.addEventListener('click', () => openLibrary('threads'));
+    document.body.appendChild(btn);
   }
 
   /* ---------- bookmark buttons ---------- */
 
+  function isShown(node) {
+    if (!node || !node.isConnected) return false;
+    const r = node.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) return false;
+    const cs = getComputedStyle(node);
+    return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity || '1') > 0.2;
+  }
+
+  /** Put the button in the post's header, next to the post number; fall back to the top of the post. */
+  function placeStar(postEl, btn) {
+    const spots = [
+      () => {
+        const ul = postEl.querySelector('.message-attribution-opposite');
+        if (!ul) return null;
+        const li = document.createElement('li');
+        li.className = 'tk-star-li';
+        li.appendChild(btn);
+        ul.prepend(li);
+        return li;
+      },
+      () => {
+        const head = postEl.querySelector('.message-attribution');
+        if (!head) return null;
+        head.appendChild(btn);
+        return btn;
+      },
+      () => {
+        const box = document.createElement('div');
+        box.className = 'tk-star-box';
+        box.appendChild(btn);
+        const main = postEl.querySelector('.message-cell--main, .message-main, .message-content') || postEl;
+        main.prepend(box);
+        return box;
+      },
+    ];
+    for (const spot of spots) {
+      const added = spot();
+      if (!added) continue;
+      if (isShown(btn)) return true;
+      added.remove();
+    }
+    // Last resort: keep it at the top of the post even if we could not confirm it is visible.
+    const box = document.createElement('div');
+    box.className = 'tk-star-box';
+    box.appendChild(btn);
+    postEl.prepend(box);
+    return true;
+  }
+
   async function addStars(parsed) {
-    const list = await api.runtime.sendMessage({ type: 'getBookmarks', threadKey: parsed.threadKey });
+    let list = [];
+    try {
+      list = await api.runtime.sendMessage({ type: 'getBookmarks', threadKey: parsed.threadKey }) || [];
+      tagList = await api.runtime.sendMessage({ type: 'getTags' }) || [];
+    } catch (e) {
+      console.error('Thread Keeper: could not load bookmarks', e);
+    }
     bookmarks = new Map(list.map((b) => [b.key, b]));
-    tagList = await api.runtime.sendMessage({ type: 'getTags' });
+    let added = 0;
 
     for (const post of parsed.posts) {
       const el = document.querySelector(`[data-content="post-${post.postId}"]`) || document.getElementById('js-post-' + post.postId);
@@ -98,20 +194,15 @@
         e.stopPropagation();
         openEditor(btn, parsed, post, key);
       });
-      const spot = el.querySelector('.message-attribution-opposite');
-      if (spot) {
-        const li = document.createElement('li');
-        li.appendChild(btn);
-        spot.prepend(li);
-      } else {
-        el.prepend(btn);
-      }
+      placeStar(el, btn);
+      added++;
     }
+    return added;
   }
 
   function paintStar(btn) {
     const b = bookmarks.get(btn.dataset.key);
-    btn.textContent = b ? '★' : '☆';
+    btn.textContent = b ? '★ Bookmarked' : '☆ Bookmark';
     btn.classList.toggle('tk-star--on', !!b);
     btn.title = b ? 'Bookmarked' + (b.tags && b.tags.length ? ': ' + b.tags.join(', ') : '') + ' (click to edit)' : 'Bookmark this post';
   }
@@ -231,7 +322,11 @@
       status = { saved: false, reason: 'automatic saving is paused' };
       // Bookmark buttons still work while saving is paused.
       const parsed = TKParse.parse(document, location.href);
-      if (parsed) { parsedCache = parsed; addStars(parsed); }
+      if (parsed) {
+        parsedCache = parsed;
+        addLibraryButton(parsed);
+        status.stars = await addStars(parsed);
+      }
       return;
     }
     try {

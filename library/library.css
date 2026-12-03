@@ -95,6 +95,19 @@ table.pages td.url { font-size: 12px; color: var(--muted); word-break: break-all
 .settings label:not(.check) { display: grid; gap: 4px; }
 .file-btn { display: inline-block; padding: 5px 12px; border: 1px solid var(--line); border-radius: 5px; background: #fff; cursor: pointer; }
 
+.welcome { max-width: 760px; margin: 0 auto; }
+.welcome h1 { font-size: 28px; margin: 18px 0 6px; }
+.welcome .lead { font-size: 17px; }
+.steps { padding-left: 22px; }
+.steps li { margin: 14px 0; }
+.steps h3 { margin: 0 0 2px; font-size: 17px; }
+.steps p { margin: 0; }
+.demo-star { display: inline-block; font: 600 12px/1 system-ui, sans-serif; padding: 4px 9px; border: 1px solid #c9a227; border-radius: 12px; background: #fff8e1; color: #7a5b00; }
+.demo-lib { display: inline-block; font: 600 12px/1 system-ui, sans-serif; padding: 5px 10px; border-radius: 14px; background: #2f5d8a; color: #fff; }
+.tabs-help dt { font-weight: 700; margin-top: 10px; }
+.tabs-help dd { margin: 2px 0 0 0; }
+.welcome .go { display: inline-block; margin-top: 10px; background: var(--accent); color: #fff; padding: 8px 16px; border-radius: 6px; text-decoration: none; }
+
 dialog { border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; width: min(440px, 92vw); }
 dialog h3 { margin: 0 0 10px; font-size: 16px; }
 dialog label { display: grid; gap: 3px; margin: 8px 0; font-weight: 600; }

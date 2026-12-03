@@ -4,7 +4,7 @@ A Firefox add-on for reading long forum threads such as diyAudio's mega-threads.
 
 - **read offline**, including the images and attachments (schematics, PDFs) in posts
 - **search** everything you've read, by words, exact phrases, author or tag
-- **bookmark** any post with a ☆ button, adding tags and a note
+- **bookmark** any post with a **☆ Bookmark** button, adding tags and a note
 - **build a table of contents** for a thread from your bookmarks, then download it as a web page or copy it as BBCode to post on the forum
 - **see which pages you've read**: a map of the thread with one square per page
 
@@ -26,9 +26,13 @@ Or use Firefox Developer Edition or Nightly: set `xpinstall.signatures.required`
 
 ## Use
 
-1. Open a thread on diyAudio. A note at the bottom right says "Saved page 12 of 700 · 20 posts", and the toolbar icon shows the post count.
-2. Click **☆** next to a post's number to bookmark it. Add tags such as `schematic, BOM, rev C` and a note.
-3. Click the toolbar icon, then **Open library**:
+When you first install it, Thread Keeper opens its library on a short welcome guide. You can get back to that guide any time from **Help** in the library.
+
+1. Open a thread on diyAudio. A note at the bottom right says "Saved page 12 of 700 · 20 posts".
+2. Click **☆ Bookmark** next to a post's number to bookmark it. Add tags such as `schematic, BOM, rev C` and a note.
+3. Open the **library** with the **★ Thread Keeper library** button at the bottom right of any saved thread page, the **Open library** link in the save note, or the Thread Keeper icon in Firefox's toolbar. If the icon isn't there, it is in the puzzle-piece (Extensions) menu; right-click it there and choose **Pin to Toolbar**.
+
+The library has these sections:
    - **Search**: try `notch filter`, `"port tuning"`, `author:name`, `tag:schematic` or `-offtopic`. You can also filter by thread, by bookmarked posts, or by posts with attachments or images.
    - **Threads**: one square per page. Blue squares are saved and open in the offline reader; grey squares open that page on the forum, where it is saved as you read it.
    - **Contents**: your bookmarks grouped by tag. **Download as web page** or **Copy as BBCode**.

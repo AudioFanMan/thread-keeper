@@ -263,7 +263,7 @@ function runSearch() {
   const total = state.posts.length;
   $('#search-summary').textContent = total
     ? `${results.length.toLocaleString()} of ${total.toLocaleString()} saved posts`
-    : 'Nothing saved yet. Open a thread on diyAudio and Thread Keeper saves each page you read.';
+    : 'Nothing saved yet. Open a thread on diyAudio and Thread Keeper saves each page you read. See Help for a short guide.';
   showMoreResults();
 }
 
@@ -659,7 +659,8 @@ async function renderSettings() {
 /* ---------- routing ---------- */
 
 async function route() {
-  const hash = location.hash.slice(1) || 'search';
+  let hash = location.hash.slice(1);
+  if (!hash) hash = (await TKDB.counts()).posts ? 'search' : 'welcome';
   const [view, ...rest] = hash.split('/');
   $$('.view').forEach((v) => v.classList.remove('active'));
   $$('.top nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === view || (view === 'reader' && a.dataset.view === 'threads') || (view === 'snapshot' && a.dataset.view === 'pages')));
@@ -674,6 +675,7 @@ async function route() {
     case 'pages': await renderPages(); break;
     case 'snapshot': await renderSnapshot(decodeURIComponent(rest.join('/'))); break;
     case 'settings': await renderSettings(); break;
+    case 'welcome': window.scrollTo(0, 0); break;
     default:
       fillThreadSelect($('#f-thread'), { all: 'All threads' });
       if (state.pendingThread) { $('#f-thread').value = state.pendingThread; state.pendingThread = null; }

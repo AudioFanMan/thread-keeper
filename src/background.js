@@ -115,6 +115,10 @@ async function handle(msg, sender) {
       return Array.from(tags).sort((a, b) => a.localeCompare(b));
     }
 
+    case 'openLibrary':
+      await openLibrary(msg.hash);
+      return true;
+
     case 'stats':
       return Object.assign(await TKDB.counts(), { downloading: queue.length + running });
 
@@ -123,4 +127,21 @@ async function handle(msg, sender) {
   }
 }
 
+async function openLibrary(hash) {
+  const base = browser.runtime.getURL('library/library.html');
+  const url = base + (hash ? '#' + hash : '');
+  // Reuse an open library tab rather than opening another one.
+  const tabs = (await browser.tabs.query({})).filter((t) => t.url && t.url.startsWith(base));
+  if (tabs.length) {
+    await browser.tabs.update(tabs[0].id, { active: true, url });
+    await browser.windows.update(tabs[0].windowId, { focused: true });
+  } else {
+    await browser.tabs.create({ url });
+  }
+}
+
 browser.runtime.onMessage.addListener((msg, sender) => handle(msg, sender));
+
+browser.runtime.onInstalled.addListener((details) => {
+  if (details.reason === 'install') openLibrary('welcome');
+});

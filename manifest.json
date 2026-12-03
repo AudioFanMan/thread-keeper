@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Thread Keeper",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Saves forum threads as you read them, for offline reading, full-text search, bookmarks and per-thread tables of contents. Built for diyAudio; works on XenForo forums.",
   "icons": {
     "48": "icons/icon.svg",
@@ -49,6 +49,7 @@
   "browser_action": {
     "default_title": "Thread Keeper",
     "default_popup": "popup/popup.html",
-    "default_icon": "icons/icon.svg"
+    "default_icon": "icons/icon.svg",
+    "default_area": "navbar"
   }
 }

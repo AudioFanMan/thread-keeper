@@ -16,7 +16,8 @@ function showStatus(st) {
   }
   el.classList.toggle('ok', !!st.saved);
   if (st.saved && st.thread) {
-    el.textContent = `Saved page ${st.page}${st.lastPage > 1 ? ' of ' + st.lastPage : ''} of “${st.thread}” (${st.posts} posts).`;
+    el.textContent = `Saved page ${st.page}${st.lastPage > 1 ? ' of ' + st.lastPage : ''} of “${st.thread}” (${st.posts} posts).`
+      + (st.stars != null ? ` Bookmark buttons added to ${st.stars} posts.` : '');
   } else if (st.saved) {
     el.textContent = 'This page is saved.';
   } else {
@@ -56,8 +57,8 @@ async function init() {
     refreshStats();
   });
 
-  $('open-library').addEventListener('click', () => {
-    browser.tabs.create({ url: browser.runtime.getURL('library/library.html') });
+  $('open-library').addEventListener('click', async () => {
+    await browser.runtime.sendMessage({ type: 'openLibrary', hash: '' });
     window.close();
   });
 

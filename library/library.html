@@ -15,11 +15,50 @@
       <a href="#contents" data-view="contents">Contents</a>
       <a href="#pages" data-view="pages">Saved pages</a>
       <a href="#settings" data-view="settings">Settings</a>
+      <a href="#welcome" data-view="welcome">Help</a>
     </nav>
     <div id="totals" class="totals"></div>
   </header>
 
   <main>
+    <!-- Welcome / help -->
+    <section id="view-welcome" class="view">
+      <div class="welcome">
+        <h1>Welcome to Thread Keeper</h1>
+        <p class="lead">This is your <strong>library</strong>: everything Thread Keeper saves from the forum threads you read ends up here.</p>
+
+        <ol class="steps">
+          <li>
+            <h3>Read a thread as usual</h3>
+            <p>Open any thread on diyAudio. Each page you read is saved automatically, and a note at the bottom right of the page confirms it: <em>“Saved page 12 of 700”</em>.</p>
+          </li>
+          <li>
+            <h3>Bookmark the posts that matter</h3>
+            <p>Every post gets a <span class="demo-star">☆ Bookmark</span> button next to its post number. Click it, add tags such as <em>schematic, BOM, rev C</em>, and write a note if you like.</p>
+          </li>
+          <li>
+            <h3>Come back here to find things</h3>
+            <p>Open this library from the <span class="demo-lib">★ Thread Keeper library</span> button at the bottom right of any saved thread page, or from the Thread Keeper icon in Firefox's toolbar.</p>
+          </li>
+        </ol>
+
+        <h2>What's in the library</h2>
+        <dl class="tabs-help">
+          <dt><a href="#search">Search</a></dt>
+          <dd>Find any post you've read, by words, an exact phrase in quotes, <code>author:name</code> or <code>tag:schematic</code>.</dd>
+          <dt><a href="#threads">Threads</a></dt>
+          <dd>Every thread you've visited, with a map of its pages: one square per page, blue if you've read and saved it. Click a blue square to read it offline, or a grey one to open it on the forum.</dd>
+          <dt><a href="#contents">Contents</a></dt>
+          <dd>The table of contents for a thread, built from your bookmarks and grouped by tag. You can download it, or copy it as forum code to post in the thread.</dd>
+          <dt><a href="#pages">Saved pages</a></dt>
+          <dd>The full saved copy of every page, newest first.</dd>
+          <dt><a href="#settings">Settings</a></dt>
+          <dd>Which sites to save, how much to keep, and backup or sharing of your bookmarks.</dd>
+        </dl>
+        <p><a class="go" href="#threads">Go to your threads →</a></p>
+      </div>
+    </section>
+
     <!-- Search -->
     <section id="view-search" class="view">
       <form id="search-form" class="searchbar">

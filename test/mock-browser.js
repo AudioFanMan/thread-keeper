@@ -9,6 +9,7 @@
   window.browser = {
     runtime: {
       onMessage: { addListener: (fn) => listeners.push(fn) },
+      onInstalled: { addListener: () => {} },
       async sendMessage(msg) {
         for (const fn of listeners) {
           const r = await fn(JSON.parse(JSON.stringify(msg)), { tab: { id: 1 } });

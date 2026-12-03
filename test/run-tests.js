@@ -93,11 +93,15 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
     await page.fill('.tk-pop .tk-note', note);
     if (SHOTS && postId === '1000041') await page.screenshot({ path: path.join(SHOTS, '1-forum-bookmark.png'), clip: { x: 0, y: 150, width: 1200, height: 520 } });
     await page.click('.tk-pop .tk-save');
-    await page.waitForFunction((id) => document.querySelector(`[data-content="post-${id}"] .tk-star`).textContent === '★', postId);
+    await page.waitForFunction((id) => document.querySelector(`[data-content="post-${id}"] .tk-star`).textContent === '★ Bookmarked', postId);
   }
   await bookmark('1000041', 'schematic, BOM', 'Rev C crossover + parts list');
   await bookmark('1000042', 'measurements', '');
-  check('star turns on', (await page.textContent('[data-content="post-1000041"] .tk-star')) === '★');
+  check('button shows Bookmarked', (await page.textContent('[data-content="post-1000041"] .tk-star')) === '★ Bookmarked');
+  check('unbookmarked post shows Bookmark', (await page.textContent('[data-content="post-1000043"] .tk-star')) === '☆ Bookmark');
+  check('bookmark button sits next to the post number', await page.evaluate(() => !!document.querySelector('[data-content="post-1000043"] .message-attribution-opposite .tk-star')));
+  check('library button on page', await page.isVisible('.tk-libbtn'));
+  check('save notice has Open library link', await page.isVisible('.tk-toast .tk-toast-link'));
 
   // Wait for the image and PDF downloads
   let counts;
@@ -117,17 +121,30 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   });
   check('attachment file name kept', pdf && pdf.name === 'crossover-revC.pdf', pdf);
 
-  // Visiting again must not duplicate anything
+  // Visiting again must not duplicate anything. This time the forum hides the post-number area,
+  // to check the bookmark button still finds a visible place.
   await page.reload();
+  await page.addStyleTag({ content: '.message-attribution-opposite { display: none !important; }' });
+  await page.addStyleTag({ url: ORIGIN + '/__ext/src/content.css' });
   for (const f of ['src/db.js', 'src/background.js', 'src/parse.js', 'src/content.js']) await page.addScriptTag({ url: ORIGIN + '/__ext/' + f });
   await page.waitForSelector('.tk-toast');
   counts = await page.evaluate(() => TKDB.counts());
   check('revisit does not duplicate', counts.posts === 3 && counts.pages === 1, counts);
-  check('bookmarks show after revisit', (await page.textContent('[data-content="post-1000041"] .tk-star')) === '★');
+  check('bookmarks show after revisit', (await page.textContent('[data-content="post-1000041"] .tk-star')) === '★ Bookmarked');
+  const visible = await page.$$eval('.tk-star', (bs) => bs.filter((b) => b.getBoundingClientRect().width > 10).length);
+  check('buttons stay visible when the forum hides the post-number area', visible === 3, visible);
+  check('snapshot leaves out the add-on buttons', await page.evaluate(async () => {
+    const s = (await TKDB.getAll('snapshots'))[0].html;
+    return !s.includes('tk-libbtn') && !s.includes('tk-star');
+  }));
 
   /* ---- 4. Library ---- */
   const lib = await context.newPage();
   lib.on('pageerror', (e) => check('no library errors', false, e.message));
+  await lib.goto(LIB + '#welcome');
+  await lib.waitForSelector('#view-welcome.active');
+  check('welcome page shows', (await lib.textContent('#view-welcome h1')) === 'Welcome to Thread Keeper');
+  if (SHOTS) await lib.screenshot({ path: path.join(SHOTS, '0-library-welcome.png'), fullPage: true });
   await lib.goto(LIB + '#search');
   await lib.waitForSelector('.result');
   check('search lists all posts', (await lib.textContent('#search-summary')).startsWith('3 of 3'));
