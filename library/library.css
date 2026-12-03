@@ -92,7 +92,10 @@ table.pages td.url { font-size: 12px; color: var(--muted); word-break: break-all
 #snapshot-frame { width: 100%; height: calc(100vh - 160px); border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 
 .settings { display: grid; gap: 10px; max-width: 640px; }
-.settings label:not(.check) { display: grid; gap: 4px; }
+.settings label:not(.check):not(.inline-num) { display: grid; gap: 4px; }
+.settings label.inline-num { display: flex; align-items: center; gap: 6px; }
+.settings label.inline-num input { width: 80px; }
+.settings button { justify-self: start; }
 .file-btn { display: inline-block; padding: 5px 12px; border: 1px solid var(--line); border-radius: 5px; background: #fff; cursor: pointer; }
 
 .welcome { max-width: 760px; margin: 0 auto; }
@@ -107,6 +110,11 @@ table.pages td.url { font-size: 12px; color: var(--muted); word-break: break-all
 .tabs-help dt { font-weight: 700; margin-top: 10px; }
 .tabs-help dd { margin: 2px 0 0 0; }
 .welcome .go { display: inline-block; margin-top: 10px; background: var(--accent); color: #fff; padding: 8px 16px; border-radius: 6px; text-decoration: none; }
+
+.export-options { display: grid; gap: 10px; margin: 10px 0 14px; max-width: 760px; }
+.export-option { display: grid; grid-template-columns: 260px 1fr; gap: 12px; align-items: center; }
+.export-option button { text-align: left; }
+.backup-msg { font-weight: 600; min-height: 1.5em; }
 
 dialog { border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; width: min(440px, 92vw); }
 dialog h3 { margin: 0 0 10px; font-size: 16px; }

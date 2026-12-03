@@ -247,8 +247,104 @@
     return result;
   }
 
+  /* ---------- full backup with images (.zip) ---------- */
+
+  async function eachRecord(store, fn) {
+    // Walk a store one key at a time, so big image stores are never all in memory at once.
+    const db = await open();
+    const allKeys = await reqP(db.transaction(store).objectStore(store).getAllKeys());
+    for (const k of allKeys) {
+      const rec = await get(store, k);
+      if (rec) await fn(rec);
+    }
+  }
+
+  /** Everything, images and attachments included, as one ZIP file (Blob). */
+  async function exportArchive(onProgress) {
+    const data = await exportData(true);
+    data.archive = true;
+    data.pages = await getAll('pages');
+    data.snapshots = [];
+    data.files = [];
+    const entries = [];
+    let n = 0;
+    await eachRecord('snapshots', async (s) => {
+      const file = 'pages/' + (++n) + '.html';
+      data.snapshots.push({ url: s.url, file });
+      entries.push({ name: file, data: s.html, compress: true });
+    });
+    n = 0;
+    await eachRecord('files', async (f) => {
+      const ext = (f.type.split('/')[1] || 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'bin';
+      const file = 'files/' + (++n) + '.' + ext;
+      const meta = Object.assign({}, f, { file });
+      delete meta.blob;
+      data.files.push(meta);
+      entries.push({ name: file, data: f.blob });
+    });
+    entries.unshift({ name: 'thread-keeper.json', data: JSON.stringify(data), compress: true });
+    return root.TKZip.create(entries, onProgress);
+  }
+
+  /** Restore a ZIP made by exportArchive. Existing data is kept; saved threads are merged. */
+  async function importArchive(blob, onProgress) {
+    const zip = await root.TKZip.read(blob);
+    const index = zip.get('thread-keeper.json');
+    if (!index) throw new Error('Not a Thread Keeper backup (thread-keeper.json is missing)');
+    const data = JSON.parse(await index.text());
+    if (data.format !== 'thread-keeper' || !data.archive) throw new Error('Not a Thread Keeper backup');
+
+    // Bookmarks merge the same way as a plain import; posts are only added where missing.
+    const result = await importData({ format: 'thread-keeper', bookmarks: data.bookmarks, posts: data.posts, threads: [] });
+
+    const db = await open();
+    {
+      const tx = db.transaction(['threads', 'pages'], 'readwrite');
+      const threads = tx.objectStore('threads');
+      for (const t of data.threads || []) {
+        const r = threads.get(t.threadKey);
+        r.onsuccess = () => {
+          const cur = r.result;
+          if (!cur) { threads.put(t); return; }
+          cur.pages = Array.from(new Set([...(cur.pages || []), ...(t.pages || [])])).sort((a, b) => a - b);
+          cur.lastPage = Math.max(cur.lastPage || 1, t.lastPage || 1);
+          cur.title = cur.title || t.title;
+          threads.put(cur);
+        };
+      }
+      const pages = tx.objectStore('pages');
+      for (const pg of data.pages || []) {
+        const r = pages.getKey(pg.url);
+        r.onsuccess = () => { if (r.result === undefined) pages.put(pg); };
+      }
+      await done(tx);
+    }
+    result.threads = (data.threads || []).length;
+    result.pages = (data.pages || []).length;
+
+    const total = (data.snapshots || []).length + (data.files || []).length;
+    let doneCount = 0;
+    result.files = 0;
+    for (const s of data.snapshots || []) {
+      const entry = zip.get(s.file);
+      if (entry && (await get('snapshots', s.url)) === undefined) await put('snapshots', { url: s.url, html: await entry.text() });
+      if (onProgress) onProgress(++doneCount, total);
+    }
+    for (const f of data.files || []) {
+      const entry = zip.get(f.file);
+      if (entry && (await hasFiles([f.url])).size === 0) {
+        const rec = Object.assign({}, f, { blob: new Blob([await entry.blob()], { type: f.type }) });
+        delete rec.file;
+        await put('files', rec);
+        result.files++;
+      }
+      if (onProgress) onProgress(++doneCount, total);
+    }
+    return result;
+  }
+
   root.TKDB = {
     open, get, getAll, put, remove, counts, savePage, hasFiles, getFiles,
-    deleteThread, clearAll, exportData, importData, stripHash,
+    deleteThread, clearAll, exportData, importData, exportArchive, importArchive, stripHash,
   };
 })(typeof self !== 'undefined' ? self : this);

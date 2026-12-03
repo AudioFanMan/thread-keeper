@@ -137,7 +137,7 @@
           <textarea id="s-sites" rows="4"></textarea></label>
         <label class="check"><input type="checkbox" id="s-snapshots"> Keep a copy of the whole page (not just the posts)</label>
         <label class="check"><input type="checkbox" id="s-files"> Download images and attachments in posts, for offline viewing</label>
-        <label>Skip files larger than <input type="number" id="s-maxmb" min="1" max="500" step="1"> MB</label>
+        <label class="inline-num">Skip files larger than <input type="number" id="s-maxmb" min="1" max="500" step="1"> MB</label>
         <button type="submit" class="primary">Save settings</button>
         <span id="settings-msg" class="muted"></span>
       </form>
@@ -146,13 +146,25 @@
       <p id="storage-info" class="muted"></p>
 
       <h2>Backup and sharing</h2>
-      <div class="toolbar">
-        <button id="export-bookmarks">Export bookmarks</button>
-        <button id="export-full">Export everything (without images)</button>
-        <label class="file-btn">Import a file…<input type="file" id="import-file" accept=".json,application/json" hidden></label>
-        <span id="backup-msg" class="muted"></span>
+      <div class="export-options">
+        <div class="export-option">
+          <button id="export-bookmarks">Export bookmarks</button>
+          <span class="muted">Your bookmarks, tags and notes only. A small file, good for sharing your index with other members.</span>
+        </div>
+        <div class="export-option">
+          <button id="export-full">Export everything, without images</button>
+          <span class="muted">Bookmarks plus the text of every saved post. Search works after importing it; images, attachments and full-page copies are left out.</span>
+        </div>
+        <div class="export-option">
+          <button id="export-archive" class="primary">Export everything, with images</button>
+          <span class="muted">A complete backup in one .zip file: bookmarks, posts, full-page copies, and all saved images and attachments. Can be large. <span id="archive-estimate"></span></span>
+        </div>
       </div>
-      <p class="muted">You can share a bookmarks export with other members: when they import it, the bookmarks are added to theirs, and bookmarks on the same post have their tags combined.</p>
+      <div class="toolbar">
+        <label class="file-btn">Import a file…<input type="file" id="import-file" accept=".json,.zip,application/json,application/zip" hidden></label>
+        <span class="muted">Takes any of the three exports. What you already have is kept: imported items are added, and bookmarks on the same post have their tags combined.</span>
+      </div>
+      <p id="backup-msg" class="backup-msg" role="status"></p>
 
       <h2>Delete</h2>
       <button id="clear-all" class="danger">Delete all saved data…</button>
@@ -173,6 +185,7 @@
     </form>
   </dialog>
 
+  <script src="../src/zip.js"></script>
   <script src="../src/db.js"></script>
   <script src="library.js"></script>
 </body>

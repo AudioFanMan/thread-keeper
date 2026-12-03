@@ -37,7 +37,7 @@ The library has these sections:
    - **Threads**: one square per page. Blue squares are saved and open in the offline reader; grey squares open that page on the forum, where it is saved as you read it.
    - **Contents**: your bookmarks grouped by tag. **Download as web page** or **Copy as BBCode**.
    - **Saved pages**: every saved page, including the full copy of each page.
-   - **Settings**: which sites to save (diyaudio.com by default; any XenForo forum works), whether to keep full-page copies and download files, and a size limit for files. Also export and import of bookmarks, for backups or for sharing an index with others.
+   - **Settings**: which sites to save (diyaudio.com by default; any XenForo forum works), whether to keep full-page copies and download files, and a size limit for files. Also export and import, in three sizes: **bookmarks** only (small, for sharing an index with others), **everything without images** (bookmarks plus all post text), and **everything with images** (one `.zip` with page copies, images and attachments too: a complete backup, or a way to move your library to another computer).
 
 ## Notes
 

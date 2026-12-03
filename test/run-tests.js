@@ -206,6 +206,55 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   await lib.waitForFunction(() => document.getElementById('s-sites').value === 'diyaudio.com');
   check('settings show defaults', true);
 
+  /* ---- 5a. Full backup with images ---- */
+  await lib.goto(LIB + '#settings');
+  await lib.waitForSelector('#export-archive');
+  check('settings offer three exports', (await lib.locator('.export-option button').count()) === 3);
+  if (SHOTS) await lib.screenshot({ path: path.join(SHOTS, '6-library-settings.png'), fullPage: true });
+  const [dl] = await Promise.all([lib.waitForEvent('download'), lib.click('#export-archive')]);
+  const zipPath = path.join(require('os').tmpdir(), 'tk-test-backup.zip');
+  await dl.saveAs(zipPath);
+  check('backup file name', /^thread-keeper-full-backup-\d{4}-\d{2}-\d{2}\.zip$/.test(dl.suggestedFilename()), dl.suggestedFilename());
+  const { execFileSync } = require('child_process');
+  let unzipOut = '';
+  try { unzipOut = execFileSync('unzip', ['-t', zipPath]).toString(); } catch (e) { unzipOut = String(e.stdout || e.message); }
+  check('backup is a valid ZIP (unzip -t)', /No errors detected/.test(unzipOut), unzipOut);
+  const listing = execFileSync('unzip', ['-l', zipPath]).toString();
+  check('backup holds index, page copy, image and PDF', /thread-keeper\.json/.test(listing) && /pages\/1\.html/.test(listing) && /files\/\d\.png/.test(listing) && /files\/\d\.pdf/.test(listing), listing);
+  check('backup message shows size', /Backup ready \(/.test(await lib.textContent('#backup-msg')));
+
+  const before = await lib.evaluate(async () => {
+    const files = await TKDB.getAll('files');
+    const bytes = {};
+    for (const f of files) bytes[f.url] = Array.from(new Uint8Array(await f.blob.arrayBuffer())).join(',');
+    return { counts: await TKDB.counts(), bytes, snap: (await TKDB.getAll('snapshots'))[0].html, threads: await TKDB.getAll('threads') };
+  });
+  await lib.evaluate(() => TKDB.clearAll());
+  await lib.setInputFiles('#import-file', zipPath);
+  await lib.waitForFunction(() => /^Imported/.test(document.getElementById('backup-msg').textContent));
+  check('restore message', /2 bookmarks, 1 threads, 1 pages, 3 posts and 2 images and attachments/.test(await lib.textContent('#backup-msg')), await lib.textContent('#backup-msg'));
+  const after = await lib.evaluate(async () => {
+    const files = await TKDB.getAll('files');
+    const bytes = {};
+    for (const f of files) bytes[f.url] = Array.from(new Uint8Array(await f.blob.arrayBuffer())).join(',');
+    return { counts: await TKDB.counts(), bytes, snap: (await TKDB.getAll('snapshots'))[0].html, threads: await TKDB.getAll('threads'), types: files.map((f) => f.blob.type).sort() };
+  });
+  check('restore brings back everything', JSON.stringify(before.counts) === JSON.stringify(after.counts), [before.counts, after.counts]);
+  check('images and attachments identical after restore', JSON.stringify(before.bytes) === JSON.stringify(after.bytes));
+  check('file types kept', JSON.stringify(after.types) === JSON.stringify(['application/pdf', 'image/png']), after.types);
+  check('page copy identical after restore', before.snap === after.snap);
+  check('thread page map restored', JSON.stringify(before.threads[0].pages) === JSON.stringify(after.threads[0].pages));
+  await lib.goto(LIB + '#reader/' + encodeURIComponent('www.diyaudio.com:12345') + '/3');
+  await lib.waitForSelector('article.post');
+  check('restored reader shows saved image', (await lib.getAttribute('#post-1000041 .post-body img', 'src')).startsWith('blob:'));
+  // Importing the same backup again must not duplicate anything
+  await lib.goto(LIB + '#settings');
+  await lib.waitForSelector('#import-file', { state: 'attached' });
+  await lib.setInputFiles('#import-file', zipPath);
+  await lib.waitForFunction(() => /^Imported/.test(document.getElementById('backup-msg').textContent));
+  check('importing twice does not duplicate', JSON.stringify(await lib.evaluate(() => TKDB.counts())) === JSON.stringify(before.counts));
+  check('zip writer CRC matches the standard', await lib.evaluate(() => TKZip.crc32(new TextEncoder().encode('123456789')) === 0xcbf43926));
+
   /* ---- 5. Export, import, delete ---- */
   const r = await lib.evaluate(async () => {
     const data = await TKDB.exportData(false);

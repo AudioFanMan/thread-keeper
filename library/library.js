@@ -654,6 +654,7 @@ async function renderSettings() {
     usage = ` · about ${fmtSize(est.usage)} used`;
   }
   $('#storage-info').textContent = `${counts.threads} threads, ${counts.pages} pages, ${counts.posts.toLocaleString()} posts, ${counts.bookmarks} bookmarks, ${counts.files} images and attachments${usage}.`;
+  $('#archive-estimate').textContent = usage ? `Roughly the size of your saved data (${usage.replace(/^ · about | used$/g, '')}).` : '';
 }
 
 /* ---------- routing ---------- */
@@ -731,16 +732,45 @@ function wire() {
     download('thread-keeper-backup-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(await TKDB.exportData(true)), 'application/json');
     $('#backup-msg').textContent = '';
   });
+  $('#export-archive').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const msg = $('#backup-msg');
+    msg.textContent = 'Preparing the backup…';
+    try {
+      const zip = await TKDB.exportArchive((n, total) => {
+        msg.textContent = `Packing ${n.toLocaleString()} of ${total.toLocaleString()} items…`;
+      });
+      download('thread-keeper-full-backup-' + new Date().toISOString().slice(0, 10) + '.zip', zip);
+      msg.textContent = `Backup ready (${fmtSize(zip.size)}). Firefox is saving it to your downloads.`;
+    } catch (err) {
+      msg.textContent = 'Could not make the backup: ' + err.message;
+    }
+    btn.disabled = false;
+  });
+
   $('#import-file').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    const msg = $('#backup-msg');
     try {
-      const r = await TKDB.importData(JSON.parse(await file.text()));
-      $('#backup-msg').textContent = `Imported ${r.bookmarks} bookmarks, ${r.threads} threads, ${r.posts} posts.`;
+      let r;
+      if (/\.zip$/i.test(file.name) || file.type === 'application/zip') {
+        msg.textContent = 'Reading the backup…';
+        r = await TKDB.importArchive(file, (n, total) => {
+          msg.textContent = `Restoring ${n.toLocaleString()} of ${total.toLocaleString()} pages and files…`;
+        });
+        msg.textContent = `Imported ${r.bookmarks} bookmarks, ${r.threads} threads, ${r.pages} pages, ${r.posts.toLocaleString()} posts and ${r.files} images and attachments.`;
+      } else {
+        msg.textContent = 'Importing…';
+        r = await TKDB.importData(JSON.parse(await file.text()));
+        msg.textContent = `Imported ${r.bookmarks} bookmarks, ${r.threads} threads, ${r.posts.toLocaleString()} posts.`;
+      }
       await loadMeta();
       await loadPosts(true);
+      await renderSettings();
     } catch (err) {
-      $('#backup-msg').textContent = 'Could not import: ' + err.message;
+      msg.textContent = 'Could not import: ' + err.message;
     }
     e.target.value = '';
   });
