@@ -7,8 +7,10 @@ A Firefox add-on for reading long forum threads such as diyAudio's mega-threads.
 - **bookmark** any post with a **☆ Bookmark** button, adding tags and a note
 - **build a table of contents** for a thread from your bookmarks, then download it as a web page or copy it as BBCode to post on the forum
 - **see which pages you've read**: a map of the thread with one square per page
+- **keep the library as ordinary files** in a folder: web pages you can open in any browser, plain-text (Markdown) copies, and the images and attachments
+- **ask an AI about a thread**: turn a thread, your bookmarks or a search into a file for Claude, ChatGPT, Gemini or another AI
 
-Everything stays in your browser. Nothing is sent anywhere, and the add-on only saves pages you open yourself; it never crawls the forum.
+Nothing is sent anywhere unless you send it yourself, and the add-on only saves pages you open yourself; it never crawls the forum.
 
 ## Install
 
@@ -36,8 +38,33 @@ The library has these sections:
    - **Search**: try `notch filter`, `"port tuning"`, `author:name`, `tag:schematic` or `-offtopic`. You can also filter by thread, by bookmarked posts, or by posts with attachments or images.
    - **Threads**: one square per page. Blue squares are saved and open in the offline reader; grey squares open that page on the forum, where it is saved as you read it.
    - **Contents**: your bookmarks grouped by tag. **Download as web page** or **Copy as BBCode**.
+   - **Ask an AI**: pick a thread (or a range of its pages), your bookmarks (optionally one tag), or the posts your last search found; pick **Claude**, **ChatGPT**, **Gemini** or **another AI**; optionally type your question. **Make the file** gives one or more `.md` files to attach in that AI's chat (or to a Claude or ChatGPT Project), or to copy and paste. Claude gets each post as a tagged block with its number, author, date, link and your tags and notes; the others get the same in Markdown. Long threads are split into parts sized for each AI. Asking two AIs the same question is a good way to compare answers.
    - **Saved pages**: every saved page, including the full copy of each page.
    - **Settings**: which sites Thread Keeper works on (diyaudio.com by default; any XenForo forum works), whether to switch on automatically in every tab, whether to keep full-page copies and download files, and a size limit for files. Also export and import, in three sizes: **bookmarks** only (small, for sharing an index with others), **everything without images** (bookmarks plus all post text), and **everything with images** (one `.zip` with page copies, images and attachments too: a complete backup, or a way to move your library to another computer).
+
+## Data folder
+
+Firefox keeps the library in its own storage. In **Settings → Data folder** you can also have Thread Keeper keep it as ordinary files that you can open, back up, sync (Dropbox, OneDrive…) or point an AI at:
+
+- **In my Downloads folder** works straight away: files go to `Downloads/ThreadKeeper` (you can change the subfolder name). Firefox only lets add-ons write inside Downloads.
+- **In any folder I choose** needs the small **Thread Keeper Helper** program, because Firefox doesn't let add-ons write anywhere else. Download the zip for your system from the release page (`thread-keeper-helper-windows.zip`, `-macos.zip` or `-linux.zip`), unzip it and run the installer inside (`install-windows.cmd`, `install-macos.command`, or `sh install-linux.sh`). No administrator rights are needed. Restart Firefox, then choose the folder in Settings. The helper only reads and writes inside that folder and never connects to the internet. It isn't signed with a paid certificate, so Windows may say "Windows protected your PC" (click **More info → Run anyway**) and on macOS you right-click the installer and choose **Open**. Firefox installed as a Snap or Flatpak on Linux may not be allowed to start it.
+
+Only new or changed pages are written; an unchanged revisit writes nothing, and each image or attachment is written once. **Write the whole library now** fills a new folder with everything saved so far. With the helper, **Rebuild library from folder** reads a folder back in, for example on a new computer.
+
+The folder looks like this:
+
+```
+ThreadKeeper/
+  index.html            all your threads (open it in any browser)
+  bookmarks.json
+  threads/diyaudio.com/97043-the-elsinore-project-thread/
+    index.html          saved pages and your bookmarks by tag
+    pages/page-0012.html    readable page, with local images and attachments
+    text/page-0012.md       the same posts as plain text, handy for AIs
+    originals/page-0012.html  the full page as the forum showed it
+    data/page-0012.json     for rebuilding the library
+    files/…                 images and attachments
+```
 
 ## Notes
 
@@ -53,6 +80,10 @@ The library has these sections:
 - `src/content.js` saves the page and adds the ☆ buttons
 - `src/background.js` stores pages and downloads files
 - `src/db.js` handles storage (IndexedDB)
+- `src/folder.js` writes the data folder (Downloads, or through the helper)
+- `src/format.js` builds the folder's pages and the AI exports
+- `src/zip.js` reads and writes `.zip` backups
+- `helper/` is the Thread Keeper Helper (Go); `helper/build.sh` builds the three zips into `dist/`
 - `library/` holds the search, reader and table-of-contents page
 - `popup/` holds the toolbar menu
 
@@ -62,9 +93,11 @@ Tests run the real scripts in Chromium against a sample thread page, with no net
 node test/run-tests.js
 ```
 
+The helper-mode tests build and run the real helper if Go is installed. The helper has its own tests (`cd helper && go test ./...`). A load test saves a made-up 700-page thread (14,000 posts) and times the library (`TK_HELPER=path/to/helper node test/load-test.js` also writes it to a folder).
+
 Lint and build with Mozilla's tool:
 
 ```bash
 npx web-ext lint --ignore-files "test/**"
-npx web-ext build --ignore-files "test/**" "*.xpi"
+npx web-ext build --ignore-files "test/**" "helper/**" "dist/**" "*.xpi"
 ```

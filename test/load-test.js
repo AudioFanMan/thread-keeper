@@ -1,6 +1,7 @@
 /* Load test: saves a made-up 700-page thread (14,000 posts) through the add-on's own code, then
    times the library. Runs in Chromium as a stand-in for Firefox; numbers are indicative.
-   Usage: node test/load-test.js [pages] */
+   Usage: node test/load-test.js [pages]
+   With TK_HELPER=/path/to/helper the library is also written to a real folder through the helper. */
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -14,6 +15,13 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
 const JPEG = Buffer.alloc(60 * 1024, 7); // stand-in photo, 60 KB
 const PDF = Buffer.alloc(300 * 1024, 3); // stand-in schematic, 300 KB
 
+// Poll a condition in the page from here (several times in a row, so a brief lull doesn't count)
+async function until(page, fn) {
+  for (let ok = 0; ok < 3;) {
+    ok = (await page.evaluate(fn)) ? ok + 1 : 0;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
 const ms = (t) => (t < 1000 ? t.toFixed(0) + ' ms' : (t / 1000).toFixed(1) + ' s');
 const mb = (b) => (b / 1024 / 1024).toFixed(1) + ' MB';
 
@@ -36,9 +44,36 @@ const mb = (b) => (b / 1024 / 1024).toFixed(1) + ' MB';
     return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
   });
 
+  // Optional: the real helper program writing to a real folder
+  const HELPER = process.env.TK_HELPER;
+  let folder = null, proc = null;
+  if (HELPER) {
+    const { spawn } = require('child_process');
+    folder = fs.mkdtempSync(path.join(require('os').tmpdir(), 'tk-load-'));
+    proc = spawn(HELPER, [], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const waiting = new Map();
+    let buf = Buffer.alloc(0);
+    proc.stdout.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      while (buf.length >= 4 && buf.length >= 4 + buf.readUInt32LE(0)) {
+        const n = buf.readUInt32LE(0);
+        const msg = JSON.parse(buf.subarray(4, 4 + n).toString('utf8'));
+        buf = buf.subarray(4 + n);
+        const w = waiting.get(msg.id); waiting.delete(msg.id); if (w) w(msg);
+      }
+    });
+    await context.exposeFunction('__tkNative', (msg) => new Promise((resolve) => {
+      waiting.set(msg.id, resolve);
+      const data = Buffer.from(JSON.stringify(msg), 'utf8');
+      const len = Buffer.alloc(4); len.writeUInt32LE(data.length);
+      proc.stdin.write(Buffer.concat([len, data]));
+    }));
+  }
+
   const results = {};
   const page = await context.newPage();
   page.on('pageerror', (e) => console.log('page error:', e.message));
+  if (process.env.TK_DEBUG) page.on('console', (m) => console.log('console:', m.text().slice(0, 300)));
 
   /* 1. Saving pages the way the content script does it, on a real page load */
   await page.goto(THREAD_URL + 'page-1');
@@ -46,6 +81,7 @@ const mb = (b) => (b / 1024 / 1024).toFixed(1) + ' MB';
     if (fs.existsSync(path.join(ROOT, f))) await page.addScriptTag({ url: ORIGIN + '/__ext/' + f });
   }
   console.log(`Page size: ${mb(pageHtml(1).length)} of HTML, ${THREAD.perPage} posts`);
+  if (folder) await page.evaluate((f) => browser.storage.local.set({ settings: { folderMode: 'helper', helperFolder: f } }), folder);
 
   /* 2. Save the whole thread (parse + page copy + store), as if each page had been read */
   const t0 = Date.now();
@@ -69,10 +105,21 @@ const mb = (b) => (b / 1024 / 1024).toFixed(1) + ' MB';
 
   // Let the image and attachment downloads finish
   const t1 = Date.now();
-  await page.waitForFunction(async () => (await handle({ type: 'stats' }, {})).downloading === 0, null, { timeout: 30 * 60 * 1000, polling: 2000 });
+  await until(page, () => handle({ type: 'stats' }, {}).then((st) => st.downloading === 0));
   const counts = await page.evaluate(() => TKDB.counts());
   console.log(`Images and attachments: ${counts.files} downloaded while saving (2 at a time, on purpose); last ones finished ${ms(Date.now() - t1)} after the final page`);
   const est = await page.evaluate(() => navigator.storage.estimate());
+  if (folder) {
+    await until(page, () => handle({ type: 'folderStatus' }, {}).then((f) => f.queued === 0));
+    let files = 0, bytes = 0;
+    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) walk(f); else { files++; bytes += fs.statSync(f).size; }
+    });
+    walk(folder);
+    const st = await page.evaluate(() => handle({ type: 'folderStatus' }, {}));
+    console.log(`Data folder (helper): ${files.toLocaleString()} files, ${mb(bytes)}, all written ${ms(Date.now() - t1)} after the final page${st.lastError ? ', last error: ' + st.lastError : ''}`);
+  }
   console.log(`Library: ${counts.posts.toLocaleString()} posts, ${counts.pages} pages, ${counts.files} files, about ${mb(est.usage)} on disk`);
 
   /* 3. Revisiting an unchanged page (content script path, with the change check) */
@@ -121,6 +168,13 @@ const mb = (b) => (b / 1024 / 1024).toFixed(1) + ' MB';
   await lib.waitForSelector('.coverage a');
   console.log(`Threads view with ${PAGES}-square page map: ${ms(Date.now() - t)}`);
 
+  await lib.goto(ORIGIN + '/__ext/library/library.html#ask');
+  await lib.waitForSelector('#view-ask.active');
+  t = Date.now();
+  await lib.click('#ask-form button[type=submit]');
+  await lib.waitForSelector('.ask-parts li', { timeout: 10 * 60 * 1000 });
+  console.log(`Ask an AI, whole thread for Claude: ${ms(Date.now() - t)} (${await lib.textContent('#ask-msg')})`);
+
   await lib.goto(ORIGIN + '/__ext/library/library.html#settings');
   t = Date.now();
   const size = await lib.evaluate(async () => (await TKDB.exportArchive()).size);
@@ -130,4 +184,6 @@ const mb = (b) => (b / 1024 / 1024).toFixed(1) + ' MB';
   console.log(`Export everything without images: ${ms(Date.now() - t)}, ${mb(jsonSize)}`);
 
   await browser.close();
+  if (proc) proc.kill();
+  if (folder && !process.env.TK_KEEP) fs.rmSync(folder, { recursive: true, force: true }); else if (folder) console.log('Folder kept: ' + folder);
 })().catch((e) => { console.error(e); process.exit(1); });
