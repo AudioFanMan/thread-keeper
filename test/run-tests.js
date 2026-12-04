@@ -135,6 +135,42 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   check('switching on again brings buttons back once', (await page.locator('.tk-star').count()) === 3);
   check('saving again does not duplicate', (await page.evaluate(() => TKDB.counts())).posts === 3);
 
+  /* ---- 3b. Only save again when the page changed ---- */
+  const pageKey = 'https://www.diyaudio.com/community/threads/sample-speaker-build-thread.12345/page-3';
+  const pageRec = () => page.evaluate((k) => TKDB.get('pages', k), pageKey);
+  const toggle = async () => {
+    await page.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: false }));
+    return page.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
+  };
+  const first = await pageRec();
+  check('page fingerprint stored', typeof first.fingerprint === 'string' && first.fingerprint.length >= 16, first.fingerprint);
+  // The switch-on above already revisited the unchanged page:
+  check('unchanged revisit says so', /already saved, no changes since/.test(await page.textContent('.tk-toast')), await page.textContent('.tk-toast'));
+  await page.waitForTimeout(20);
+  let st = await toggle();
+  let rec = await pageRec();
+  check('unchanged revisit is not saved again', st.unchanged === true && rec.savedAt === first.savedAt && rec.checkedAt > first.savedAt, [st, rec.savedAt, first.savedAt, rec.checkedAt]);
+  check('unchanged revisit still shows buttons', st.stars === 3 && (await page.locator('.tk-star').count()) === 3, st.stars);
+
+  await page.evaluate(() => { document.querySelector('[data-content="post-1000041"] .reactionsBar-link').textContent = 'Someone and 99 others'; });
+  st = await toggle();
+  check('a likes-only change is not a change', st.unchanged === true, st);
+
+  await page.evaluate(() => { document.querySelector('[data-content="post-1000043"] .bbWrapper').append(' EDIT: found a veneer supplier.'); });
+  await page.waitForTimeout(20);
+  st = await toggle();
+  rec = await pageRec();
+  check('an edited post is saved again', st.unchanged === false && rec.savedAt > first.savedAt && rec.fingerprint !== first.fingerprint, [st, rec.savedAt, first.savedAt]);
+  check('the edit is in the library', (await page.evaluate(() => TKDB.get('posts', 'www.diyaudio.com:1000043'))).text.includes('found a veneer supplier'));
+  check('save notice after an edit', /^★ Thread Keeper: Saved page 3 of 41/.test(await page.textContent('.tk-toast')));
+
+  const beforeForce = rec.savedAt;
+  await page.waitForTimeout(20);
+  st = await page.evaluate(() => browser.tabs.sendMessage(1, { type: 'captureNow' }));
+  rec = await pageRec();
+  check('"Save just this page" always saves a fresh copy', st.unchanged === false && rec.savedAt > beforeForce, [st, rec.savedAt, beforeForce]);
+  check('page count still 1 and posts still 3', JSON.stringify([(await page.evaluate(() => TKDB.counts())).pages, (await page.evaluate(() => TKDB.counts())).posts]) === '[1,3]');
+
   async function bookmark(postId, tags, note) {
     await page.click(`[data-content="post-${postId}"] .tk-star`);
     await page.fill('.tk-pop .tk-tags', tags);

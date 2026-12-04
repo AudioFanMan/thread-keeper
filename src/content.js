@@ -36,31 +36,61 @@
     return '<!DOCTYPE html>\n' + clone.outerHTML;
   }
 
-  async function capture(settings) {
+  /** A short code that changes when the posts on the page change (text, edits, attachments). */
+  async function fingerprintOf(parsed) {
+    const basis = parsed
+      ? JSON.stringify(parsed.posts.map((p) => [p.postId, p.html, p.attachments.map((a) => a.url)]))
+      : (document.body ? document.body.textContent.replace(/\s+/g, ' ') : '');
+    const bytes = new TextEncoder().encode(basis);
+    if (window.crypto && crypto.subtle) {
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    // Plain-http pages have no crypto.subtle: two FNV-1a hashes instead.
+    let a = 0x811c9dc5, b = 0x01000193 ^ bytes.length;
+    for (const x of bytes) {
+      a = Math.imul(a ^ x, 0x01000193) >>> 0;
+      b = Math.imul(b ^ x, 0x01000193 + 2) >>> 0;
+    }
+    return 'f' + a.toString(16) + b.toString(16);
+  }
+
+  function fmtDay(ms) {
+    return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  /** Save the page, unless it's already saved and unchanged. `force` always saves a fresh copy. */
+  async function capture(settings, force) {
     if (isChallengePage()) {
       status = { saved: false, reason: 'the site is showing a browser check; reload once it passes' };
       return status;
     }
     const parsed = TKParse.parse(document, location.href);
-    const result = await api.runtime.sendMessage({
-      type: 'savePage',
-      url: location.href,
-      title: document.title,
-      host: location.hostname,
-      parsed,
-      snapshot: settings.snapshots ? snapshot() : null,
-    });
-    status = {
-      saved: true,
-      posts: result.posts,
-      thread: parsed ? parsed.threadTitle : null,
-      page: parsed ? parsed.page : null,
-      lastPage: parsed ? parsed.lastPage : null,
-    };
-    toast(parsed
-      ? `Saved page ${parsed.page}${parsed.lastPage > 1 ? ' of ' + parsed.lastPage : ''} · ${result.posts} posts`
-      : 'Page saved', parsed);
+    const pageUrl = parsed ? parsed.pageUrl : location.href.split('#')[0];
+    const fingerprint = await fingerprintOf(parsed);
+    const where = parsed ? `Page ${parsed.page}${parsed.lastPage > 1 ? ' of ' + parsed.lastPage : ''}` : 'This page';
+
+    let check = { unchanged: false };
+    if (!force) check = await api.runtime.sendMessage({ type: 'checkPage', pageUrl, fingerprint, parsed });
+
+    if (check.unchanged) {
+      status = { saved: true, unchanged: true, savedAt: check.savedAt };
+      toast(`${where} already saved, no changes since ${fmtDay(check.savedAt)}`, parsed);
+    } else {
+      const result = await api.runtime.sendMessage({
+        type: 'savePage',
+        url: location.href,
+        title: document.title,
+        host: location.hostname,
+        parsed,
+        fingerprint,
+        snapshot: settings.snapshots ? snapshot() : null,
+      });
+      status = { saved: true, unchanged: false, posts: result.posts };
+      toast(parsed ? `Saved page ${parsed.page}${parsed.lastPage > 1 ? ' of ' + parsed.lastPage : ''} · ${result.posts} posts` : 'Page saved', parsed);
+    }
     if (parsed) {
+      Object.assign(status, { posts: parsed.posts.length, thread: parsed.threadTitle, page: parsed.page, lastPage: parsed.lastPage });
       addLibraryButton(parsed);
       try {
         status.stars = await addStars(parsed);
@@ -180,7 +210,8 @@
 
     for (const post of parsed.posts) {
       const el = document.querySelector(`[data-content="post-${post.postId}"]`) || document.getElementById('js-post-' + post.postId);
-      if (!el || el.querySelector('.tk-star')) continue;
+      if (!el) continue;
+      if (el.querySelector('.tk-star')) { added++; continue; } // already has one
       const key = parsed.host + ':' + post.postId;
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -339,7 +370,7 @@
       // A one-off save; it doesn't switch the tab on.
       const wasOn = !!status.on;
       const { settings } = await api.runtime.sendMessage({ type: 'tabState' });
-      await capture(settings);
+      await capture(settings, true);
       status.on = wasOn;
       return status;
     }

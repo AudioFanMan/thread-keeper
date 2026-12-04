@@ -41,6 +41,7 @@ The library has these sections:
 
 ## Notes
 
+- Revisiting a page you've already saved doesn't save it again unless its posts have changed (an edit, a new post on the last page). The save note says "already saved, no changes since …". Likes and reaction counts don't count as changes. To force a fresh copy, use **Save just this page** in the toolbar menu.
 - Disk use: a fully read 700-page thread with images can take a few hundred MB. Turn off full-page copies or file downloads in Settings to save space. Firefox keeps the data until you delete it in Settings or uninstall the add-on.
 - Attachments that require you to be logged in are saved only when you are logged in.
 - If the forum shows its "Validating browser…" check, the page isn't saved. It is saved once the real page loads.

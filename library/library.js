@@ -612,7 +612,11 @@ function drawPages() {
       el('td', {},
         el('div', {}, (p.title || '(untitled)') + (p.page ? ` · page ${p.page}` : '')),
         el('div', { class: 'url' }, p.url)),
-      el('td', {}, fmtDate(new Date(p.savedAt).toISOString(), true)),
+      el('td', {},
+        fmtDate(new Date(p.savedAt).toISOString(), true),
+        p.checkedAt && p.checkedAt - p.savedAt > 60000
+          ? el('div', { class: 'muted', title: 'You visited again; nothing had changed, so it was not saved again.' }, 'unchanged when checked ' + fmtDate(new Date(p.checkedAt).toISOString()))
+          : null),
       el('td', {}, p.postCount || ''),
       el('td', {}, fmtSize(p.size)),
       el('td', {},

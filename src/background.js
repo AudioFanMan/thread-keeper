@@ -125,6 +125,18 @@ async function handle(msg, sender) {
       return result;
     }
 
+    case 'checkPage': {
+      // Before the page sends its full copy: has anything changed since it was last saved?
+      const settings = await getSettings();
+      const rec = await TKDB.unchangedPage(msg.pageUrl, msg.fingerprint, settings.snapshots);
+      if (!rec) return { unchanged: false };
+      await TKDB.touchPage(msg.pageUrl, msg.parsed);
+      // Retry any images that failed to download last time (already-saved ones are skipped).
+      if (msg.parsed && settings.saveFiles) enqueueFiles(msg.parsed, settings);
+      if (sender && sender.tab) paintBadge(sender.tab.id, true, msg.parsed ? String(msg.parsed.posts.length) : '✓');
+      return { unchanged: true, savedAt: rec.savedAt };
+    }
+
     case 'tabState': {
       // From a content script as its page loads. Firefox clears the badge on navigation, so repaint it.
       const tabId = sender && sender.tab ? sender.tab.id : msg.tabId;

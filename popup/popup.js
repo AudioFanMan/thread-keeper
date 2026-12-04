@@ -24,7 +24,12 @@ function showStatus(st) {
     return;
   }
   el.classList.toggle('ok', !!st.saved);
-  if (st.saved && st.thread) {
+  const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  if (st.saved && st.unchanged) {
+    el.textContent = (st.thread ? `Page ${st.page}${st.lastPage > 1 ? ' of ' + st.lastPage : ''} of “${st.thread}”` : 'This page')
+      + ` is already saved. Nothing has changed since ${day(st.savedAt)}, so it wasn't saved again.`
+      + (st.stars != null ? ` Bookmark buttons on ${st.stars} posts.` : '');
+  } else if (st.saved && st.thread) {
     el.textContent = `Saved page ${st.page}${st.lastPage > 1 ? ' of ' + st.lastPage : ''} of “${st.thread}” (${st.posts} posts).`
       + (st.stars != null ? ` Bookmark buttons added to ${st.stars} posts.` : '');
   } else if (st.saved) {

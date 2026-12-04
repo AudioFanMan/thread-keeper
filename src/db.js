@@ -87,8 +87,59 @@
    * Store one visited page.
    * msg: { url, title, host, parsed (from TKParse.parse or null), snapshot (HTML string or null) }
    */
+  /** Record a visit to a thread page in its thread: page list, last page, title, time. */
+  function updateThread(threads, parsed, now) {
+    const getReq = threads.get(parsed.threadKey);
+    getReq.onsuccess = () => {
+      const t = getReq.result || {
+        threadKey: parsed.threadKey,
+        host: parsed.host,
+        threadId: parsed.threadId,
+        firstSeen: now,
+        pages: [],
+      };
+      t.title = parsed.threadTitle || t.title;
+      t.url = parsed.threadUrl;
+      t.lastPage = Math.max(t.lastPage || 1, parsed.lastPage || 1, parsed.page || 1);
+      if (!t.pages.includes(parsed.page)) {
+        t.pages.push(parsed.page);
+        t.pages.sort((a, b) => a - b);
+      }
+      t.lastVisited = now;
+      threads.put(t);
+    };
+  }
+
+  /**
+   * Is this page already saved exactly as it is now? `fingerprint` is computed from the posts.
+   * Returns the saved page record when nothing has changed, otherwise null.
+   */
+  async function unchangedPage(pageUrl, fingerprint, needSnapshot) {
+    if (!fingerprint) return null;
+    const rec = await get('pages', pageUrl);
+    if (!rec || rec.fingerprint !== fingerprint) return null;
+    if (needSnapshot && !rec.hasSnapshot) return null;
+    return rec;
+  }
+
+  /** A visit to an unchanged page: note the time, without rewriting the page. */
+  async function touchPage(pageUrl, parsed) {
+    const db = await open();
+    const now = Date.now();
+    const tx = db.transaction(['pages', 'threads'], 'readwrite');
+    const pages = tx.objectStore('pages');
+    const r = pages.get(pageUrl);
+    r.onsuccess = () => {
+      if (!r.result) return;
+      r.result.checkedAt = now;
+      pages.put(r.result);
+    };
+    if (parsed) updateThread(tx.objectStore('threads'), parsed, now);
+    await done(tx);
+  }
+
   async function savePage(msg) {
-    const { url, title, host, parsed, snapshot } = msg;
+    const { url, title, host, parsed, snapshot, fingerprint } = msg;
     const db = await open();
     const now = Date.now();
     const pageUrl = parsed ? parsed.pageUrl : stripHash(url);
@@ -103,7 +154,9 @@
       postCount: parsed ? parsed.posts.length : 0,
       size: snapshot ? snapshot.length : 0,
       hasSnapshot: !!snapshot,
+      fingerprint: fingerprint || null,
       savedAt: now,
+      checkedAt: now,
     });
     if (snapshot) tx.objectStore('snapshots').put({ url: pageUrl, html: snapshot });
 
@@ -120,26 +173,7 @@
           savedAt: now,
         }));
       }
-      const threads = tx.objectStore('threads');
-      const getReq = threads.get(parsed.threadKey);
-      getReq.onsuccess = () => {
-        const t = getReq.result || {
-          threadKey: parsed.threadKey,
-          host: parsed.host,
-          threadId: parsed.threadId,
-          firstSeen: now,
-          pages: [],
-        };
-        t.title = parsed.threadTitle || t.title;
-        t.url = parsed.threadUrl;
-        t.lastPage = Math.max(t.lastPage || 1, parsed.lastPage || 1, parsed.page || 1);
-        if (!t.pages.includes(parsed.page)) {
-          t.pages.push(parsed.page);
-          t.pages.sort((a, b) => a - b);
-        }
-        t.lastVisited = now;
-        threads.put(t);
-      };
+      updateThread(tx.objectStore('threads'), parsed, now);
     }
     await done(tx);
     return { pageUrl, posts: parsed ? parsed.posts.length : 0 };
@@ -344,7 +378,7 @@
   }
 
   root.TKDB = {
-    open, get, getAll, put, remove, counts, savePage, hasFiles, getFiles,
+    open, get, getAll, put, remove, counts, savePage, unchangedPage, touchPage, hasFiles, getFiles,
     deleteThread, clearAll, exportData, importData, exportArchive, importArchive, stripHash,
   };
 })(typeof self !== 'undefined' ? self : this);
