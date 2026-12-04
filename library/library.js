@@ -4,7 +4,10 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-const DEFAULT_SETTINGS = { autoAllTabs: false, sites: ['diyaudio.com'], snapshots: true, saveFiles: true, maxFileMB: 15 };
+const DEFAULT_SETTINGS = {
+  autoAllTabs: false, sites: ['diyaudio.com'], snapshots: true, saveFiles: true, maxFileMB: 15,
+  folderMode: 'off', downloadsSubfolder: 'ThreadKeeper', helperFolder: '',
+};
 
 const state = {
   posts: [],
@@ -163,9 +166,11 @@ function editBookmark(post) {
         });
         await TKDB.put('bookmarks', b);
         state.bookmarks.set(b.key, b);
+        browser.runtime.sendMessage({ type: 'bookmarksChanged', threadKey: b.threadKey });
       } else if (action === 'remove') {
         await TKDB.remove('bookmarks', post.key);
         state.bookmarks.delete(post.key);
+        browser.runtime.sendMessage({ type: 'bookmarksChanged', threadKey: post.threadKey });
       }
       resolve(action);
     };
@@ -658,6 +663,69 @@ async function renderSettings() {
   }
   $('#storage-info').textContent = `${counts.threads} threads, ${counts.pages} pages, ${counts.posts.toLocaleString()} posts, ${counts.bookmarks} bookmarks, ${counts.files} images and attachments${usage}.`;
   $('#archive-estimate').textContent = usage ? `Roughly the size of your saved data (${usage.replace(/^ · about | used$/g, '')}).` : '';
+  renderFolderSettings(s);
+}
+
+/* ---------- data folder ---------- */
+
+function folderModeChosen() {
+  const r = document.querySelector('input[name="folder-mode"]:checked');
+  return r ? r.value : 'off';
+}
+
+function showFolderOptions() {
+  const mode = folderModeChosen();
+  $$('.folder-opts').forEach((d) => { d.hidden = d.dataset.for !== mode; });
+  $('#f-rebuild').disabled = mode !== 'helper';
+  if (mode === 'helper') checkHelper();
+}
+
+async function renderFolderSettings(s) {
+  const mode = s.folderMode || 'off';
+  const radio = document.querySelector(`input[name="folder-mode"][value="${mode}"]`);
+  if (radio) radio.checked = true;
+  $('#f-subfolder').value = s.downloadsSubfolder || 'ThreadKeeper';
+  $('#f-helperfolder').value = s.helperFolder || '';
+  showFolderOptions();
+}
+
+async function checkHelper() {
+  const el = $('#helper-status');
+  if (!(await browser.permissions.contains({ permissions: ['nativeMessaging'] }))) {
+    el.className = 'muted';
+    el.textContent = 'Firefox will ask for permission to talk to the helper when you choose a folder or save this setting.';
+    return false;
+  }
+  try {
+    const h = await browser.runtime.sendMessage({ type: 'helperHello' });
+    el.className = 'helper-ok';
+    el.textContent = `✓ Thread Keeper Helper ${h.version} is installed (${h.os}).`;
+    if (!$('#f-helperfolder').value && h.defaultFolder) $('#f-helperfolder').placeholder = h.defaultFolder;
+    return true;
+  } catch (e) {
+    el.className = 'helper-missing';
+    el.textContent = 'The Thread Keeper Helper isn’t installed, or Firefox can’t find it. See “How to install the Thread Keeper Helper” below.';
+    return false;
+  }
+}
+
+async function saveSettingsPatch(patch) {
+  const { settings } = await browser.storage.local.get('settings');
+  await browser.storage.local.set({ settings: Object.assign({}, settings || {}, patch) });
+}
+
+let folderPoll = null;
+function watchFolderProgress(label) {
+  clearInterval(folderPoll);
+  const el = $('#folder-progress');
+  folderPoll = setInterval(async () => {
+    const st = await browser.runtime.sendMessage({ type: 'folderStatus' });
+    if (st.queued) el.textContent = `${label}: ${st.written.toLocaleString()} files written, ${st.queued.toLocaleString()} waiting…`;
+    else {
+      el.textContent = st.lastError ? 'Some files could not be written: ' + st.lastError : `Done: the folder is up to date (${st.written.toLocaleString()} files written this session).`;
+      clearInterval(folderPoll);
+    }
+  }, 700);
 }
 
 /* ---------- routing ---------- */
@@ -715,16 +783,81 @@ function wire() {
   $('#settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const sites = $('#s-sites').value.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
-    await browser.storage.local.set({
-      settings: {
-        autoAllTabs: $('#s-autoall').checked,
-        sites,
-        snapshots: $('#s-snapshots').checked,
-        saveFiles: $('#s-files').checked,
-        maxFileMB: Math.max(1, parseInt($('#s-maxmb').value, 10) || 15),
-      },
+    await saveSettingsPatch({
+      autoAllTabs: $('#s-autoall').checked,
+      sites,
+      snapshots: $('#s-snapshots').checked,
+      saveFiles: $('#s-files').checked,
+      maxFileMB: Math.max(1, parseInt($('#s-maxmb').value, 10) || 15),
     });
     $('#settings-msg').textContent = 'Saved. Reload open forum tabs for the change to apply there.';
+  });
+
+  $$('input[name="folder-mode"]').forEach((r) => r.addEventListener('change', showFolderOptions));
+
+  // Firefox only shows its permission question if asked straight from the click, before any waiting.
+  const askPermission = (mode) => (mode === 'downloads' || mode === 'helper'
+    ? browser.permissions.request({ permissions: [mode === 'downloads' ? 'downloads' : 'nativeMessaging'] })
+    : Promise.resolve(true));
+
+  $('#folder-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const mode = folderModeChosen();
+    const granted = await askPermission(mode);
+    const msg = $('#folder-msg');
+    if (!granted) { msg.textContent = 'Firefox permission was not given, so the setting was not changed.'; return; }
+    const folder = $('#f-helperfolder').value.trim();
+    if (mode === 'helper' && !folder) { msg.textContent = 'Choose or type a folder first.'; return; }
+    if (mode === 'helper' && !(await checkHelper())) { msg.textContent = 'Install the helper first (see below).'; return; }
+    const before = await getSettings();
+    await saveSettingsPatch({
+      folderMode: mode,
+      downloadsSubfolder: ($('#f-subfolder').value.trim() || 'ThreadKeeper').replace(/[\\/:*?"<>|]+/g, '-'),
+      helperFolder: folder,
+    });
+    const changed = mode !== 'off' && (before.folderMode !== mode || (mode === 'helper' && before.helperFolder !== folder));
+    msg.textContent = mode === 'off' ? 'Saved. No data folder is kept.' : 'Saved.';
+    if (changed && confirm('Write your whole library to the new folder now? After this, only new and changed pages are written.')) {
+      await browser.runtime.sendMessage({ type: 'folderWriteAll' });
+      watchFolderProgress('Writing the library');
+    }
+  });
+
+  $('#f-pick').addEventListener('click', async () => {
+    const granted = await browser.permissions.request({ permissions: ['nativeMessaging'] });
+    if (!granted) return;
+    if (!(await checkHelper())) return;
+    try {
+      const r = await browser.runtime.sendMessage({ type: 'helperPickFolder', start: $('#f-helperfolder').value });
+      if (r && r.path) $('#f-helperfolder').value = r.path;
+    } catch (err) {
+      $('#folder-msg').textContent = 'Could not open the folder chooser: ' + err.message + '. You can type the path instead.';
+    }
+  });
+
+  $('#f-open').addEventListener('click', async () => {
+    try { await browser.runtime.sendMessage({ type: 'helperOpenFolder' }); } catch (err) { $('#folder-msg').textContent = err.message; }
+  });
+
+  $('#f-writeall').addEventListener('click', async () => {
+    const s = await getSettings();
+    if (!s.folderMode || s.folderMode === 'off') { $('#folder-progress').textContent = 'Choose a data folder above first.'; return; }
+    await browser.runtime.sendMessage({ type: 'folderWriteAll' });
+    watchFolderProgress('Writing the library');
+  });
+
+  $('#f-rebuild').addEventListener('click', async () => {
+    if (!confirm('Rebuild the library from the folder? Pages, posts, files and bookmarks found there are added to what Thread Keeper already has.')) return;
+    $('#folder-progress').textContent = 'Reading the folder…';
+    try {
+      const r = await browser.runtime.sendMessage({ type: 'folderRebuild' });
+      $('#folder-progress').textContent = `Rebuilt: ${r.threads} threads, ${r.pages} pages, ${r.posts.toLocaleString()} posts, ${r.files} files, ${r.bookmarks} bookmarks.`;
+      await loadMeta();
+      await loadPosts(true);
+      await renderSettings();
+    } catch (err) {
+      $('#folder-progress').textContent = 'Could not rebuild: ' + err.message;
+    }
   });
 
   $('#export-bookmarks').addEventListener('click', async () => {

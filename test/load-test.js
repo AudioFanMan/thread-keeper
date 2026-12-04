@@ -42,7 +42,7 @@ const mb = (b) => (b / 1024 / 1024).toFixed(1) + ' MB';
 
   /* 1. Saving pages the way the content script does it, on a real page load */
   await page.goto(THREAD_URL + 'page-1');
-  for (const f of ['src/zip.js', 'src/db.js', 'src/background.js', 'src/parse.js']) {
+  for (const f of ['src/zip.js', 'src/db.js', 'src/format.js', 'src/folder.js', 'src/background.js', 'src/parse.js']) {
     if (fs.existsSync(path.join(ROOT, f))) await page.addScriptTag({ url: ORIGIN + '/__ext/' + f });
   }
   console.log(`Page size: ${mb(pageHtml(1).length)} of HTML, ${THREAD.perPage} posts`);
@@ -78,7 +78,7 @@ const mb = (b) => (b / 1024 / 1024).toFixed(1) + ' MB';
   /* 3. Revisiting an unchanged page (content script path, with the change check) */
   await page.goto(THREAD_URL + 'page-350');
   await page.addStyleTag({ url: ORIGIN + '/__ext/src/content.css' });
-  for (const f of ['src/zip.js', 'src/db.js', 'src/background.js', 'src/parse.js', 'src/content.js']) {
+  for (const f of ['src/zip.js', 'src/db.js', 'src/format.js', 'src/folder.js', 'src/background.js', 'src/parse.js', 'src/content.js']) {
     if (fs.existsSync(path.join(ROOT, f))) await page.addScriptTag({ url: ORIGIN + '/__ext/' + f });
   }
   let t = Date.now();

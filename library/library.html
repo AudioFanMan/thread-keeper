@@ -144,6 +144,43 @@
         <span id="settings-msg" class="muted"></span>
       </form>
 
+      <h2 id="data-folder">Data folder</h2>
+      <p class="muted">Besides its own storage inside Firefox (which makes search and the offline reader fast), Thread Keeper can keep your whole library as ordinary files in a folder: readable pages, plain text for AI tools, images and attachments. Only new or changed pages are written.</p>
+      <form id="folder-form" class="settings">
+        <label class="check"><input type="radio" name="folder-mode" value="off"> Don't keep a folder</label>
+        <label class="check"><input type="radio" name="folder-mode" value="downloads"> In Firefox's Downloads folder <span class="muted">(nothing to install)</span></label>
+        <div class="folder-opts" data-for="downloads">
+          <label class="inline-num">Folder name inside Downloads <input type="text" id="f-subfolder" value="ThreadKeeper"></label>
+          <p class="muted">Firefox briefly shows its download arrow while files are written; Thread Keeper removes them from the downloads list. In this mode Firefox can write to the folder but not read it back.</p>
+        </div>
+        <label class="check"><input type="radio" name="folder-mode" value="helper"> In any folder I choose <span class="muted">(needs the Thread Keeper Helper, a small program installed once)</span></label>
+        <div class="folder-opts" data-for="helper">
+          <p id="helper-status" class="muted">Checking for the helper…</p>
+          <div class="toolbar">
+            <input type="text" id="f-helperfolder" placeholder="Folder path, e.g. C:\Users\me\Documents\ThreadKeeper" size="48">
+            <button type="button" id="f-pick">Choose folder…</button>
+            <button type="button" id="f-open">Open folder</button>
+          </div>
+        </div>
+        <button type="submit" class="primary">Save data folder setting</button>
+        <span id="folder-msg" class="muted" role="status"></span>
+      </form>
+      <div class="toolbar">
+        <button id="f-writeall">Write the whole library to the folder now</button>
+        <button id="f-rebuild">Rebuild the library from the folder…</button>
+        <span id="folder-progress" class="muted" role="status"></span>
+      </div>
+      <details class="helper-help">
+        <summary>How to install the Thread Keeper Helper</summary>
+        <ol>
+          <li>Download the helper for your computer from the Thread Keeper <a href="https://github.com/AudioFanMan/thread-keeper/releases" target="_blank" rel="noopener">releases page</a>: <code>thread-keeper-helper-windows.zip</code>, <code>-macos.zip</code> or <code>-linux.zip</code>.</li>
+          <li>Unzip it into a folder where it can stay (moving it later means installing again).</li>
+          <li>Run the installer in it: <code>install-windows.cmd</code> (double-click), <code>install-macos.command</code> (right-click → Open the first time) or <code>install-linux.sh</code>.</li>
+          <li>Come back here, choose <strong>In any folder I choose</strong>, then <strong>Choose folder…</strong>. Firefox asks once for permission to talk to the helper.</li>
+        </ol>
+        <p class="muted">The helper only reads and writes inside the folder you choose, and only when Thread Keeper asks it to.</p>
+      </details>
+
       <h2>Storage</h2>
       <p id="storage-info" class="muted"></p>
 

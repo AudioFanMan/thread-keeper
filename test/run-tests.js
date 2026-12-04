@@ -24,7 +24,7 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 });
   await context.addInitScript({ path: path.join(__dirname, 'mock-browser.js') });
   const requests = [];
-  await context.route('**/*', (route) => {
+  context._tkRoute = (route) => {
     const url = new URL(route.request().url());
     requests.push(url.href);
     if (url.origin !== ORIGIN) return route.fulfill({ status: 404, body: '' });
@@ -41,13 +41,14 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
       return route.fulfill({ status: 200, contentType: 'application/pdf', headers: { 'content-disposition': 'attachment; filename="crossover-revC.pdf"' }, body: '%PDF-1.4 test' });
     }
     return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
-  });
+  };
+  await context.route('**/*', context._tkRoute);
 
   /* ---- 1. URL parsing ---- */
   const page = await context.newPage();
   page.on('pageerror', (e) => check('no page errors', false, e.message));
   await page.goto(THREAD + 'page-3');
-  for (const f of ['src/db.js', 'src/background.js', 'src/parse.js']) await page.addScriptTag({ url: ORIGIN + '/__ext/' + f });
+  for (const f of ['src/zip.js', 'src/db.js', 'src/format.js', 'src/folder.js', 'src/background.js', 'src/parse.js']) await page.addScriptTag({ url: ORIGIN + '/__ext/' + f });
   const urls = await page.evaluate(() => [
     TKParse.parseThreadUrl('https://www.diyaudio.com/community/threads/the-elsinore-project-thread.97043/'),
     TKParse.parseThreadUrl('https://www.diyaudio.com/community/threads/the-elsinore-project-thread.97043/page-712'),
@@ -210,7 +211,7 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   await page.reload();
   await page.addStyleTag({ content: '.message-attribution-opposite { display: none !important; }' });
   await page.addStyleTag({ url: ORIGIN + '/__ext/src/content.css' });
-  for (const f of ['src/db.js', 'src/background.js', 'src/parse.js', 'src/content.js']) await page.addScriptTag({ url: ORIGIN + '/__ext/' + f });
+  for (const f of ['src/zip.js', 'src/db.js', 'src/format.js', 'src/folder.js', 'src/background.js', 'src/parse.js', 'src/content.js']) await page.addScriptTag({ url: ORIGIN + '/__ext/' + f });
   await page.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
   await page.waitForSelector('.tk-toast');
   counts = await page.evaluate(() => TKDB.counts());
@@ -369,6 +370,86 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   check('popup switch turns on', (await pop.textContent('#switch-label')) === 'On in this tab' && (await pop.isChecked('#tab-on')));
   await pop.waitForTimeout(400);
   if (SHOTS) await pop.screenshot({ path: path.join(SHOTS, '8-popup-on.png') });
+
+  /* ---- 6b. Data folder, Downloads mode (fresh profile) ---- */
+  {
+    const ctx3 = await browser.newContext();
+    await ctx3.addInitScript({ path: path.join(__dirname, 'mock-browser.js') });
+    await ctx3.route('**/*', (route) => context._tkRoute(route));
+    const fp = await ctx3.newPage();
+    fp.on('pageerror', (e) => check('no folder-test errors', false, e.message));
+    await fp.goto(THREAD + 'page-3');
+    for (const f of ['src/zip.js', 'src/db.js', 'src/format.js', 'src/folder.js', 'src/background.js', 'src/parse.js', 'src/content.js']) await fp.addScriptTag({ url: ORIGIN + '/__ext/' + f });
+    await fp.evaluate(() => browser.storage.local.set({ settings: { folderMode: 'downloads' } }));
+    const settle = () => fp.waitForFunction(async () => {
+      const st = await handle({ type: 'stats' }, {});
+      const f = await handle({ type: 'folderStatus' }, {});
+      return st.downloading === 0 && f.queued === 0;
+    }, null, { polling: 200, timeout: 20000 }).then(() => fp.waitForTimeout(300));
+    const toggle = async () => {
+      await fp.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: false }));
+      await fp.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
+    };
+    await fp.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
+    await settle();
+    const files = await fp.evaluate(() => window.__tkDownloads);
+    const D = 'ThreadKeeper/threads/diyaudio.com/12345-sample-speaker-build-thread/';
+    const names = Object.keys(files);
+    const want = ['pages/page-0003.html', 'text/page-0003.md', 'data/page-0003.json', 'originals/page-0003.html', 'index.html', 'thread.json'];
+    check('folder: page files written', want.every((w) => names.includes(D + w)), names);
+    check('folder: top-level index and readme', names.includes('ThreadKeeper/index.html') && names.includes('ThreadKeeper/README.txt'), names);
+    check('folder: attachment saved with its real name', names.some((n) => /files\/[0-9a-f]{8}-crossover-revC\.pdf$/.test(n)), names);
+    check('folder: image saved', names.some((n) => /files\/[0-9a-f]{8}-1001-crossover-revc\.png$/.test(n)), names);
+    check('folder: written without asking where, replacing old copies', Object.values(files).every((f) => f.saveAs === false && f.conflictAction === 'overwrite'));
+    check('folder: removed from the downloads list', (await fp.evaluate(() => window.__tkErased)) === names.length, [await fp.evaluate(() => window.__tkErased), names.length]);
+    const pageFile = files[D + 'pages/page-0003.html'].text;
+    const imgName = names.find((n) => /\.png$/.test(n)).split('/').pop();
+    check('folder page: images point at the local copy', pageFile.includes(`src="../files/${imgName}"`), pageFile.slice(0, 300));
+    check('folder page: smileys stay online', pageFile.includes('src="https://www.diyaudio.com/community/styles/default/xenforo/smilies/smile.png"'));
+    check('folder page: no scripts or javascript links', !/<script/i.test(pageFile) && !/javascript:/i.test(pageFile) && !/onclick/i.test(pageFile));
+    check('folder page: attachment links to local file', /href="\.\.\/files\/[0-9a-f]{8}-crossover-revC\.pdf"/.test(pageFile));
+    const md = files[D + 'text/page-0003.md'].text;
+    check('folder text: readable Markdown', md.startsWith('# Design Sample Speaker Build Thread, page 3 of 41') && md.includes('## #41 · SampleDesigner · 2008-03-14') && md.includes('Replying to: SampleDesigner'), md.slice(0, 400));
+    const data = JSON.parse(files[D + 'data/page-0003.json'].text);
+    check('folder data: posts for rebuilding', data.posts.length === 3 && data.thread.threadKey === 'www.diyaudio.com:12345');
+    if (SHOTS) {
+      const view = await ctx3.newPage();
+      await view.setViewportSize({ width: 900, height: 700 });
+      await view.setContent(pageFile);
+      await view.screenshot({ path: path.join(SHOTS, '9-folder-page.png') });
+      await view.close();
+    }
+
+    // Revisiting the unchanged page writes nothing
+    await fp.evaluate(() => { window.__tkDownloadLog = []; });
+    await toggle();
+    await settle();
+    check('folder: unchanged revisit writes nothing', (await fp.evaluate(() => window.__tkDownloadLog)).length === 0, await fp.evaluate(() => window.__tkDownloadLog));
+
+    // A bookmark updates bookmarks.json and the thread's contents
+    await fp.evaluate(() => browser.runtime.sendMessage({ type: 'setBookmark', bookmark: { key: 'www.diyaudio.com:1000041', threadKey: 'www.diyaudio.com:12345', postId: '1000041', postNumber: 41, page: 3, author: 'SampleDesigner', tags: ['schematic'], note: 'Rev C', url: 'u', excerpt: 'x' } }));
+    await settle();
+    let log = await fp.evaluate(() => window.__tkDownloadLog);
+    check('folder: bookmark writes bookmarks.json and thread contents', log.includes('ThreadKeeper/bookmarks.json') && log.includes(D + 'index.html') && !log.some((n) => n.includes('/pages/')), log);
+    const tIndex = (await fp.evaluate((k) => window.__tkDownloads[k].text, D + 'index.html'));
+    check('folder: thread contents list the bookmark', tIndex.includes('<h3>schematic</h3>') && tIndex.includes('href="pages/page-0003.html#post-1000041"'));
+
+    // An edited post rewrites that page only
+    await fp.evaluate(() => { window.__tkDownloadLog = []; document.querySelector('[data-content="post-1000043"] .bbWrapper').append(' EDIT'); });
+    await toggle();
+    await settle();
+    log = await fp.evaluate(() => window.__tkDownloadLog);
+    check('folder: changed page is rewritten', log.includes(D + 'pages/page-0003.html') && log.includes(D + 'text/page-0003.md'), log);
+    check('folder: images are not written again', !log.some((n) => n.includes('/files/')), log);
+
+    // "Write the whole library now"
+    await fp.evaluate(() => { window.__tkDownloadLog = []; });
+    await fp.evaluate(() => handle({ type: 'folderWriteAll' }, {}));
+    await settle();
+    log = await fp.evaluate(() => window.__tkDownloadLog);
+    check('folder: write-all writes pages and files', log.includes(D + 'pages/page-0003.html') && log.filter((n) => n.includes('/files/')).length === 2, log);
+    await ctx3.close();
+  }
 
   /* ---- 7. Upgrading a library saved by version 0.1.x ---- */
   const ctx2 = await browser.newContext();

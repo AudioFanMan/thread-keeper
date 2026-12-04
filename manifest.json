@@ -26,7 +26,10 @@
   ],
   "background": {
     "scripts": [
+      "src/zip.js",
       "src/db.js",
+      "src/format.js",
+      "src/folder.js",
       "src/background.js"
     ]
   },
@@ -51,5 +54,9 @@
     "default_popup": "popup/popup.html",
     "default_icon": "icons/icon.svg",
     "default_area": "navbar"
-  }
+  },
+  "optional_permissions": [
+    "downloads",
+    "nativeMessaging"
+  ]
 }

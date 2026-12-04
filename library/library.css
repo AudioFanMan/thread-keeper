@@ -114,6 +114,14 @@ table.pages td.url { font-size: 12px; color: var(--muted); word-break: break-all
 .tabs-help dd { margin: 2px 0 0 0; }
 .welcome .go { display: inline-block; margin-top: 10px; background: var(--accent); color: #fff; padding: 8px 16px; border-radius: 6px; text-decoration: none; }
 
+.folder-opts { margin: -4px 0 4px 26px; display: grid; gap: 6px; }
+.folder-opts[hidden] { display: none; }
+.folder-opts input[type=text] { padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; }
+.settings label.inline-num input[type=text] { width: 220px; }
+.helper-help { margin: 8px 0 0; max-width: 760px; }
+.helper-help summary { cursor: pointer; color: var(--accent); }
+.helper-ok { color: #2f7d4a; }
+.helper-missing { color: var(--danger); }
 .export-options { display: grid; gap: 10px; margin: 10px 0 14px; max-width: 760px; }
 .export-option { display: grid; grid-template-columns: 260px 1fr; gap: 12px; align-items: center; }
 .export-option button { text-align: left; }

@@ -48,5 +48,33 @@
       onRemoved: { addListener: (fn) => window.__tkTabEvents.removed.push(fn) },
     },
     windows: { update: async () => {} },
+    permissions: {
+      request: async () => true,
+      contains: async () => true,
+    },
+    // Downloads: files "written" are recorded in window.__tkDownloads (path → { type, size, text }).
+    downloads: (() => {
+      const changed = [];
+      let nextId = 1;
+      window.__tkDownloads = {};
+      window.__tkDownloadLog = [];
+      return {
+        async download({ url, filename, conflictAction, saveAs }) {
+          const id = nextId++;
+          const blob = await (await fetch(url)).blob();
+          const textLike = /^(text\/|application\/json)/.test(blob.type) || /\.(html|md|json|txt)$/.test(filename);
+          window.__tkDownloads[filename] = { type: blob.type, size: blob.size, text: textLike ? await blob.text() : null, conflictAction, saveAs };
+          window.__tkDownloadLog.push(filename);
+          setTimeout(() => changed.forEach((fn) => fn({ id, state: { current: 'complete' } })), 0);
+          return id;
+        },
+        onChanged: {
+          addListener: (fn) => changed.push(fn),
+          removeListener: (fn) => { const i = changed.indexOf(fn); if (i !== -1) changed.splice(i, 1); },
+        },
+        search: async () => [],
+        erase: async () => { window.__tkErased = (window.__tkErased || 0) + 1; },
+      };
+    })(),
   };
 })();
