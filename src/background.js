@@ -2,7 +2,7 @@
 'use strict';
 
 const DEFAULT_SETTINGS = {
-  capture: true,             // save pages automatically on the sites below
+  autoAllTabs: false,        // switch on automatically in every tab (otherwise per tab, from the toolbar button)
   sites: ['diyaudio.com'],   // a site also covers its subdomains
   snapshots: true,           // keep a copy of the whole page as well as the posts
   saveFiles: true,           // download images and attachments in posts
@@ -13,6 +13,42 @@ async function getSettings() {
   const { settings } = await browser.storage.local.get('settings');
   return Object.assign({}, DEFAULT_SETTINGS, settings || {});
 }
+
+/* ---------- per-tab on/off ---------- */
+
+// tabId → true/false once the user switches a tab; tabs not in the map follow settings.autoAllTabs.
+const tabSwitch = new Map();
+
+async function isTabOn(tabId) {
+  if (tabSwitch.has(tabId)) return tabSwitch.get(tabId);
+  return (await getSettings()).autoAllTabs;
+}
+
+function paintBadge(tabId, on, text) {
+  browser.browserAction.setBadgeBackgroundColor({ color: '#2f7d4a', tabId });
+  browser.browserAction.setBadgeText({ text: on ? (text || 'ON') : '', tabId });
+  browser.browserAction.setTitle({ title: on ? 'Thread Keeper: on in this tab' : 'Thread Keeper: off in this tab', tabId });
+}
+
+async function setTabOn(tabId, on) {
+  tabSwitch.set(tabId, on);
+  paintBadge(tabId, on);
+  try {
+    return await browser.tabs.sendMessage(tabId, { type: 'tabSwitched', on });
+  } catch (e) {
+    return null; // a page the add-on can't run on (e.g. about: pages)
+  }
+}
+
+browser.tabs.onRemoved.addListener((tabId) => tabSwitch.delete(tabId));
+
+// A tab opened from a switched-on tab (e.g. "open page 5 in new tab") is part of the same reading.
+browser.tabs.onCreated.addListener((tab) => {
+  if (tab.openerTabId != null && tabSwitch.get(tab.openerTabId) === true) {
+    tabSwitch.set(tab.id, true);
+    paintBadge(tab.id, true);
+  }
+});
 
 /* ---------- image and attachment downloads ---------- */
 
@@ -85,12 +121,23 @@ async function handle(msg, sender) {
       const settings = await getSettings();
       const result = await TKDB.savePage(msg);
       if (msg.parsed && settings.saveFiles) enqueueFiles(msg.parsed, settings);
-      if (sender && sender.tab) {
-        browser.browserAction.setBadgeBackgroundColor({ color: '#2f7d4a', tabId: sender.tab.id });
-        browser.browserAction.setBadgeText({ text: msg.parsed ? String(result.posts) : '✓', tabId: sender.tab.id });
-      }
+      if (sender && sender.tab) paintBadge(sender.tab.id, true, msg.parsed ? String(result.posts) : '✓');
       return result;
     }
+
+    case 'tabState': {
+      // From a content script as its page loads. Firefox clears the badge on navigation, so repaint it.
+      const tabId = sender && sender.tab ? sender.tab.id : msg.tabId;
+      const on = tabId == null ? false : await isTabOn(tabId);
+      if (tabId != null) paintBadge(tabId, on);
+      return { on, settings: await getSettings() };
+    }
+
+    case 'getTabOn':
+      return isTabOn(msg.tabId);
+
+    case 'setTabOn':
+      return setTabOn(msg.tabId, !!msg.on);
 
     case 'getBookmarks': {
       const list = await TKDB.getAll('bookmarks', 'threadKey', msg.threadKey);

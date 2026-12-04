@@ -82,10 +82,58 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   /* ---- 3. Content script: saving and bookmark buttons ---- */
   await page.addStyleTag({ url: ORIGIN + '/__ext/src/content.css' });
   await page.addScriptTag({ url: ORIGIN + '/__ext/src/content.js' });
+
+  /* ---- 3a. Per-tab switch ---- */
+  await page.waitForTimeout(300);
+  check('off by default: nothing saved', (await page.evaluate(() => TKDB.counts())).pages === 0);
+  check('off by default: no buttons on the page', (await page.locator('.tk-star, .tk-libbtn, .tk-toast').count()) === 0);
+  check('off by default: status says off', (await page.evaluate(() => browser.tabs.sendMessage(1, { type: 'pageStatus' }))).on === false);
+
+  // What the toolbar switch does: switch this tab (tab 1) on.
+  const switched = await page.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
+  check('switching on saves the page at once', switched.saved === true && switched.on === true && switched.posts === 3, switched);
   await page.waitForSelector('.tk-toast');
   check('saved notice', (await page.textContent('.tk-toast')).includes('Saved page 3 of 41 · 3 posts'));
   check('3 star buttons', (await page.locator('.tk-star').count()) === 3);
-  check('toolbar badge shows post count', (await page.evaluate(() => window.__tkBadges)).includes('3'));
+  check('toolbar badge shows post count for this tab only', (await page.evaluate(() => window.__tkBadges)).includes('1:3'));
+
+  const tabs = await page.evaluate(async () => {
+    const out = {};
+    out.thisTab = (await handle({ type: 'tabState' }, { tab: { id: 1 } })).on;
+    out.otherTab = (await handle({ type: 'tabState' }, { tab: { id: 2 } })).on;
+    // A tab opened from tab 1 (e.g. "open page 5 in new tab") follows it; one opened from tab 2 doesn't.
+    window.__tkTabEvents.created.forEach((fn) => fn({ id: 5, openerTabId: 1 }));
+    window.__tkTabEvents.created.forEach((fn) => fn({ id: 6, openerTabId: 2 }));
+    out.childOfOn = (await handle({ type: 'tabState' }, { tab: { id: 5 } })).on;
+    out.childOfOff = (await handle({ type: 'tabState' }, { tab: { id: 6 } })).on;
+    // Closing a tab forgets it
+    window.__tkTabEvents.removed.forEach((fn) => fn(5));
+    out.closedTab = (await handle({ type: 'tabState' }, { tab: { id: 5 } })).on;
+    // The "every tab" setting switches unknown tabs on, but not ones switched off by hand
+    await handle({ type: 'setTabOn', tabId: 7, on: false }, {});
+    await browser.storage.local.set({ settings: { autoAllTabs: true } });
+    out.autoNewTab = (await handle({ type: 'tabState' }, { tab: { id: 8 } })).on;
+    out.autoManualOff = (await handle({ type: 'tabState' }, { tab: { id: 7 } })).on;
+    await browser.storage.local.set({ settings: {} });
+    return out;
+  });
+  check('this tab is on', tabs.thisTab === true, tabs);
+  check('other tabs stay off', tabs.otherTab === false, tabs);
+  check('tab opened from an on tab is on', tabs.childOfOn === true, tabs);
+  check('tab opened from an off tab is off', tabs.childOfOff === false, tabs);
+  check('closed tab is forgotten', tabs.closedTab === false, tabs);
+  check('"every tab" setting switches new tabs on', tabs.autoNewTab === true, tabs);
+  check('"every tab" setting respects a tab switched off', tabs.autoManualOff === false, tabs);
+
+  // Switch off: buttons go away. Switch on again: they come back.
+  const off = await page.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: false }));
+  check('switching off reports off', off.on === false, off);
+  check('switching off removes buttons from the page', (await page.locator('.tk-star, .tk-libbtn').count()) === 0);
+  check('badge cleared when off', (await page.evaluate(() => window.__tkBadges.slice(-1)[0])) === '1:');
+  await page.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
+  await page.waitForSelector('.tk-libbtn');
+  check('switching on again brings buttons back once', (await page.locator('.tk-star').count()) === 3);
+  check('saving again does not duplicate', (await page.evaluate(() => TKDB.counts())).posts === 3);
 
   async function bookmark(postId, tags, note) {
     await page.click(`[data-content="post-${postId}"] .tk-star`);
@@ -127,6 +175,7 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   await page.addStyleTag({ content: '.message-attribution-opposite { display: none !important; }' });
   await page.addStyleTag({ url: ORIGIN + '/__ext/src/content.css' });
   for (const f of ['src/db.js', 'src/background.js', 'src/parse.js', 'src/content.js']) await page.addScriptTag({ url: ORIGIN + '/__ext/' + f });
+  await page.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
   await page.waitForSelector('.tk-toast');
   counts = await page.evaluate(() => TKDB.counts());
   check('revisit does not duplicate', counts.posts === 3 && counts.pages === 1, counts);
@@ -270,6 +319,20 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   await lib.goto(LIB + '#contents/' + encodeURIComponent('www.diyaudio.com:12345'));
   await lib.waitForSelector('.toc-group');
   check('contents work from imported bookmarks alone', (await lib.locator('.toc-group').count()) === 3);
+
+  /* ---- 6. Toolbar popup ---- */
+  const pop = await context.newPage();
+  await pop.setViewportSize({ width: 310, height: 340 });
+  pop.on('pageerror', (e) => check('no popup errors', false, e.message));
+  await pop.goto(ORIGIN + '/__ext/test/popup-harness.html');
+  await pop.waitForFunction(() => /Switch on/.test(document.getElementById('status').textContent));
+  check('popup starts off', (await pop.textContent('#switch-label')) === 'Off in this tab' && !(await pop.isChecked('#tab-on')));
+  if (SHOTS) await pop.screenshot({ path: path.join(SHOTS, '7-popup-off.png') });
+  await pop.click('.switch-row');
+  await pop.waitForFunction(() => /Saved page 12 of 700/.test(document.getElementById('status').textContent));
+  check('popup switch turns on', (await pop.textContent('#switch-label')) === 'On in this tab' && (await pop.isChecked('#tab-on')));
+  await pop.waitForTimeout(400);
+  if (SHOTS) await pop.screenshot({ path: path.join(SHOTS, '8-popup-on.png') });
 
   const outside = requests.filter((u) => !u.startsWith(ORIGIN));
   check('no requests outside the simulated forum', outside.length === 0, outside);

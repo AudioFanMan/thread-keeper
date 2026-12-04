@@ -29,8 +29,9 @@
 
         <ol class="steps">
           <li>
-            <h3>Read a thread as usual</h3>
-            <p>Open any thread on diyAudio. Each page you read is saved automatically, and a note at the bottom right of the page confirms it: <em>“Saved page 12 of 700”</em>.</p>
+            <h3>Switch it on for the tab you're reading in</h3>
+            <p>Open a thread on diyAudio, click the <strong>★ Thread Keeper</strong> button in Firefox's toolbar, and switch on <strong>“On in this tab”</strong>. Only that tab is affected; your other tabs stay as they are. The toolbar button shows <span class="demo-on">ON</span> (or the number of posts saved) while it's on.</p>
+            <p>From then on, each page you read in that tab is saved, and a note at the bottom right confirms it: <em>“Saved page 12 of 700”</em>. Switch it off the same way.</p>
           </li>
           <li>
             <h3>Bookmark the posts that matter</h3>
@@ -132,8 +133,9 @@
     <section id="view-settings" class="view">
       <h2>Settings</h2>
       <form id="settings-form" class="settings">
-        <label class="check"><input type="checkbox" id="s-capture"> Save pages automatically on these sites</label>
-        <label>Sites, one per line (each also covers its subdomains)
+        <p class="muted setting-note">Thread Keeper is off in every tab until you switch it on for that tab with the ★ button in Firefox's toolbar. Tabs you open from a switched-on tab are switched on too.</p>
+        <label class="check"><input type="checkbox" id="s-autoall"> Switch on automatically in every tab on these sites</label>
+        <label>Sites Thread Keeper works on, one per line (each also covers its subdomains)
           <textarea id="s-sites" rows="4"></textarea></label>
         <label class="check"><input type="checkbox" id="s-snapshots"> Keep a copy of the whole page (not just the posts)</label>
         <label class="check"><input type="checkbox" id="s-files"> Download images and attachments in posts, for offline viewing</label>

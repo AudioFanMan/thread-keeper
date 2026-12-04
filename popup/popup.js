@@ -1,17 +1,26 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
+let tab = null;
 
 async function activeTab() {
-  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  return tab;
+  const [t] = await browser.tabs.query({ active: true, currentWindow: true });
+  return t;
+}
+
+function paintSwitch(on) {
+  $('tab-on').checked = on;
+  $('switch-label').textContent = on ? 'On in this tab' : 'Off in this tab';
+  document.querySelector('.switch-row').classList.toggle('on', on);
 }
 
 function showStatus(st) {
   const el = $('status');
+  el.classList.remove('ok');
   if (!st) {
     el.textContent = 'Thread Keeper can’t work on this kind of page.';
     $('save-now').disabled = true;
+    $('tab-on').disabled = true;
     return;
   }
   el.classList.toggle('ok', !!st.saved);
@@ -20,6 +29,8 @@ function showStatus(st) {
       + (st.stars != null ? ` Bookmark buttons added to ${st.stars} posts.` : '');
   } else if (st.saved) {
     el.textContent = 'This page is saved.';
+  } else if (st.on === false) {
+    el.textContent = 'Switch on to save this thread as you read it in this tab.';
   } else {
     el.textContent = 'Not saved: ' + (st.reason || 'unknown reason') + '.';
   }
@@ -27,25 +38,30 @@ function showStatus(st) {
 
 async function refreshStats() {
   const s = await browser.runtime.sendMessage({ type: 'stats' });
-  $('stats').textContent = `${s.threads} threads · ${s.pages} pages · ${s.posts} posts · ${s.bookmarks} bookmarks · ${s.files} files`
+  $('stats').textContent = `Library: ${s.threads} threads · ${s.pages} pages · ${s.posts} posts · ${s.bookmarks} bookmarks · ${s.files} files`
     + (s.downloading ? ` · downloading ${s.downloading}…` : '');
 }
 
 async function init() {
-  const { settings } = await browser.storage.local.get('settings');
-  const st = await browser.runtime.sendMessage({ type: 'getSettings' });
-  $('capture').checked = st.capture;
-  $('sites').textContent = st.sites.join(', ');
-  $('capture').addEventListener('change', async () => {
-    await browser.storage.local.set({ settings: Object.assign({}, settings || {}, { capture: $('capture').checked }) });
-  });
+  const settings = await browser.runtime.sendMessage({ type: 'getSettings' });
+  $('sites').textContent = settings.sites.join(', ');
+  tab = await activeTab();
 
-  const tab = await activeTab();
+  paintSwitch(await browser.runtime.sendMessage({ type: 'getTabOn', tabId: tab.id }));
   try {
     showStatus(await browser.tabs.sendMessage(tab.id, { type: 'pageStatus' }));
   } catch (e) {
     showStatus(null);
   }
+
+  $('tab-on').addEventListener('change', async () => {
+    const on = $('tab-on').checked;
+    paintSwitch(on);
+    $('status').textContent = on ? 'Saving…' : 'Switched off.';
+    const st = await browser.runtime.sendMessage({ type: 'setTabOn', tabId: tab.id, on });
+    showStatus(st);
+    refreshStats();
+  });
 
   $('save-now').addEventListener('click', async () => {
     $('status').textContent = 'Saving…';

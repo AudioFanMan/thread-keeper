@@ -28,7 +28,7 @@ Or use Firefox Developer Edition or Nightly: set `xpinstall.signatures.required`
 
 When you first install it, Thread Keeper opens its library on a short welcome guide. You can get back to that guide any time from **Help** in the library.
 
-1. Open a thread on diyAudio. A note at the bottom right says "Saved page 12 of 700 · 20 posts".
+1. Open a thread on diyAudio, click the **★ Thread Keeper** button in Firefox's toolbar, and switch on **On in this tab**. Thread Keeper works **per tab**: only that tab saves pages and shows Bookmark buttons, and the toolbar button shows **ON** (or the number of posts saved) there. Tabs you open from that tab, such as "open page 5 in a new tab", are switched on too. Each page you then read in the tab is saved, and a note at the bottom right says "Saved page 12 of 700 · 20 posts". (Settings has an option to switch on automatically in every tab instead.)
 2. Click **☆ Bookmark** next to a post's number to bookmark it. Add tags such as `schematic, BOM, rev C` and a note.
 3. Open the **library** with the **★ Thread Keeper library** button at the bottom right of any saved thread page, the **Open library** link in the save note, or the Thread Keeper icon in Firefox's toolbar. If the icon isn't there, it is in the puzzle-piece (Extensions) menu; right-click it there and choose **Pin to Toolbar**.
 
@@ -37,7 +37,7 @@ The library has these sections:
    - **Threads**: one square per page. Blue squares are saved and open in the offline reader; grey squares open that page on the forum, where it is saved as you read it.
    - **Contents**: your bookmarks grouped by tag. **Download as web page** or **Copy as BBCode**.
    - **Saved pages**: every saved page, including the full copy of each page.
-   - **Settings**: which sites to save (diyaudio.com by default; any XenForo forum works), whether to keep full-page copies and download files, and a size limit for files. Also export and import, in three sizes: **bookmarks** only (small, for sharing an index with others), **everything without images** (bookmarks plus all post text), and **everything with images** (one `.zip` with page copies, images and attachments too: a complete backup, or a way to move your library to another computer).
+   - **Settings**: which sites Thread Keeper works on (diyaudio.com by default; any XenForo forum works), whether to switch on automatically in every tab, whether to keep full-page copies and download files, and a size limit for files. Also export and import, in three sizes: **bookmarks** only (small, for sharing an index with others), **everything without images** (bookmarks plus all post text), and **everything with images** (one `.zip` with page copies, images and attachments too: a complete backup, or a way to move your library to another computer).
 
 ## Notes
 

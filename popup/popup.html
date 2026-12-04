@@ -6,11 +6,19 @@
 </head>
 <body>
   <h1>★ Thread Keeper</h1>
-  <label class="row"><input type="checkbox" id="capture"> Save pages automatically</label>
-  <p class="sites">On: <span id="sites"></span></p>
+
+  <label class="switch-row" for="tab-on">
+    <span class="switch-text">
+      <strong id="switch-label">Off in this tab</strong>
+      <small>Saves pages and shows Bookmark buttons in this tab only. Other tabs aren't affected.</small>
+    </span>
+    <input type="checkbox" id="tab-on" class="switch" role="switch">
+  </label>
+
   <div id="status" class="status">Checking this tab…</div>
-  <button id="save-now">Save this page now</button>
+  <button id="save-now">Save just this page</button>
   <button id="open-library" class="primary">Open library</button>
+  <p class="sites">Works on: <span id="sites"></span></p>
   <p id="stats" class="stats"></p>
   <script src="popup.js"></script>
 </body>

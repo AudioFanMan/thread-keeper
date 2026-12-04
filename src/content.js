@@ -6,8 +6,7 @@
   window.__threadKeeperLoaded = true;
 
   const api = browser;
-  let status = { saved: false, posts: 0, thread: null, page: null, reason: 'not on a saved site' };
-  let parsedCache = null;
+  let status = { saved: false, on: false, reason: 'Thread Keeper is off in this tab' };
   let bookmarks = new Map();
   let tagList = [];
 
@@ -43,7 +42,6 @@
       return status;
     }
     const parsed = TKParse.parse(document, location.href);
-    parsedCache = parsed;
     const result = await api.runtime.sendMessage({
       type: 'savePage',
       url: location.href,
@@ -306,28 +304,16 @@
     if (!e.target.closest('.tk-pop') && !e.target.closest('.tk-star')) closeEditor();
   });
 
-  /* ---------- start ---------- */
+  /* ---------- on/off for this tab ---------- */
 
-  let settingsP = api.runtime.sendMessage({ type: 'getSettings' });
+  function removeUi() {
+    document.querySelectorAll('.tk-star-li, .tk-star-box, .tk-star, .tk-libbtn, .tk-pop, .tk-toast').forEach((n) => n.remove());
+  }
 
-  api.runtime.onMessage.addListener(async (msg) => {
-    if (msg.type === 'pageStatus') return status;
-    if (msg.type === 'captureNow') return capture(await settingsP);
-    return undefined;
-  });
-
-  settingsP.then(async (settings) => {
-    if (!onSite(settings.sites)) return;
-    if (!settings.capture) {
-      status = { saved: false, reason: 'automatic saving is paused' };
-      // Bookmark buttons still work while saving is paused.
-      const parsed = TKParse.parse(document, location.href);
-      if (parsed) {
-        parsedCache = parsed;
-        addLibraryButton(parsed);
-        status.stars = await addStars(parsed);
-      }
-      return;
+  async function switchOn(settings) {
+    if (!onSite(settings.sites)) {
+      status = { saved: false, on: true, reason: 'this site is not in your list of sites (see Settings in the library)' };
+      return status;
     }
     try {
       await capture(settings);
@@ -335,5 +321,38 @@
       status = { saved: false, reason: 'error: ' + e.message };
       console.error('Thread Keeper', e);
     }
+    status.on = true;
+    return status;
+  }
+
+  function switchOff() {
+    removeUi();
+    status = { saved: false, on: false, reason: 'Thread Keeper is off in this tab' };
+    return status;
+  }
+
+  /* ---------- start ---------- */
+
+  api.runtime.onMessage.addListener(async (msg) => {
+    if (msg.type === 'pageStatus') return status;
+    if (msg.type === 'captureNow') {
+      // A one-off save; it doesn't switch the tab on.
+      const wasOn = !!status.on;
+      const { settings } = await api.runtime.sendMessage({ type: 'tabState' });
+      await capture(settings);
+      status.on = wasOn;
+      return status;
+    }
+    if (msg.type === 'tabSwitched') {
+      if (!msg.on) return switchOff();
+      const { settings } = await api.runtime.sendMessage({ type: 'tabState' });
+      return switchOn(settings);
+    }
+    return undefined;
+  });
+
+  api.runtime.sendMessage({ type: 'tabState' }).then(({ on, settings }) => {
+    if (on) switchOn(settings);
+    else switchOff();
   });
 })();

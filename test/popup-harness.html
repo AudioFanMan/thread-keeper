@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<!-- Test-only: the real popup, with the background script and a stand-in for the forum tab. -->
+<html>
+<head><meta charset="utf-8"><link rel="stylesheet" href="../popup/popup.css"></head>
+<body>
+  <h1>★ Thread Keeper</h1>
+  <label class="switch-row" for="tab-on">
+    <span class="switch-text">
+      <strong id="switch-label">Off in this tab</strong>
+      <small>Saves pages and shows Bookmark buttons in this tab only. Other tabs aren't affected.</small>
+    </span>
+    <input type="checkbox" id="tab-on" class="switch" role="switch">
+  </label>
+  <div id="status" class="status">Checking this tab…</div>
+  <button id="save-now">Save just this page</button>
+  <button id="open-library" class="primary">Open library</button>
+  <p class="sites">Works on: <span id="sites"></span></p>
+  <p id="stats" class="stats"></p>
+  <script src="../src/db.js"></script>
+  <script src="../src/background.js"></script>
+  <script src="fake-tab.js"></script>
+  <script src="../popup/popup.js"></script>
+</body>
+</html>

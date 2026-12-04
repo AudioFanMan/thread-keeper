@@ -4,7 +4,7 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-const DEFAULT_SETTINGS = { capture: true, sites: ['diyaudio.com'], snapshots: true, saveFiles: true, maxFileMB: 15 };
+const DEFAULT_SETTINGS = { autoAllTabs: false, sites: ['diyaudio.com'], snapshots: true, saveFiles: true, maxFileMB: 15 };
 
 const state = {
   posts: [],
@@ -642,7 +642,7 @@ async function renderSnapshot(url) {
 
 async function renderSettings() {
   const s = await getSettings();
-  $('#s-capture').checked = s.capture;
+  $('#s-autoall').checked = s.autoAllTabs;
   $('#s-sites').value = s.sites.join('\n');
   $('#s-snapshots').checked = s.snapshots;
   $('#s-files').checked = s.saveFiles;
@@ -714,7 +714,7 @@ function wire() {
     const sites = $('#s-sites').value.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
     await browser.storage.local.set({
       settings: {
-        capture: $('#s-capture').checked,
+        autoAllTabs: $('#s-autoall').checked,
         sites,
         snapshots: $('#s-snapshots').checked,
         saveFiles: $('#s-files').checked,
