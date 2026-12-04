@@ -451,6 +451,117 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
     await ctx3.close();
   }
 
+  /* ---- 6c. Data folder, helper mode: the real helper program, a real folder ---- */
+  {
+    const os = require('os');
+    const { spawn, execFileSync } = require('child_process');
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-helper-'));
+    let exe = process.env.TK_HELPER;
+    if (!exe) {
+      try {
+        exe = path.join(work, 'tk-helper');
+        execFileSync('go', ['build', '-o', exe, '.'], { cwd: path.join(ROOT, 'helper'), stdio: 'pipe' });
+      } catch (e) { exe = null; }
+    }
+    if (!exe) {
+      console.log('SKIP helper mode (Go is not installed; set TK_HELPER to a built helper)');
+    } else {
+      const folder = path.join(work, 'My Library');
+      // One helper process per browser context, as Firefox starts one per connection
+      const bridge = async (ctx) => {
+        const proc = spawn(exe, ['manifest.json', 'thread-keeper@local'], { stdio: ['pipe', 'pipe', 'inherit'] });
+        const waiting = new Map();
+        let buf = Buffer.alloc(0);
+        proc.stdout.on('data', (d) => {
+          buf = Buffer.concat([buf, d]);
+          while (buf.length >= 4 && buf.length >= 4 + buf.readUInt32LE(0)) {
+            const n = buf.readUInt32LE(0);
+            const msg = JSON.parse(buf.subarray(4, 4 + n).toString('utf8'));
+            buf = buf.subarray(4 + n);
+            if (n >= 1024 * 1024) check('helper: reply is under Firefox\'s 1 MB limit', false, n);
+            const w = waiting.get(msg.id); waiting.delete(msg.id); if (w) w(msg);
+          }
+        });
+        await ctx.exposeFunction('__tkNative', (msg) => new Promise((resolve) => {
+          waiting.set(msg.id, resolve);
+          const data = Buffer.from(JSON.stringify(msg), 'utf8');
+          const len = Buffer.alloc(4); len.writeUInt32LE(data.length);
+          proc.stdin.write(Buffer.concat([len, data]));
+        }));
+        return proc;
+      };
+      const open = async () => {
+        const ctx = await browser.newContext();
+        await ctx.addInitScript({ path: path.join(__dirname, 'mock-browser.js') });
+        await ctx.route('**/*', (route) => context._tkRoute(route));
+        const proc = await bridge(ctx);
+        const pg = await ctx.newPage();
+        pg.on('pageerror', (e) => check('no helper-test errors', false, e.message));
+        await pg.goto(THREAD + 'page-3');
+        for (const f of ['src/zip.js', 'src/db.js', 'src/format.js', 'src/folder.js', 'src/background.js', 'src/parse.js', 'src/content.js']) await pg.addScriptTag({ url: ORIGIN + '/__ext/' + f });
+        await pg.evaluate((f) => browser.storage.local.set({ settings: { folderMode: 'helper', helperFolder: f } }), folder);
+        return { ctx, proc, pg };
+      };
+      const settle = (pg) => pg.waitForFunction(async () => {
+        const st = await handle({ type: 'stats' }, {});
+        const f = await handle({ type: 'folderStatus' }, {});
+        return st.downloading === 0 && f.queued === 0;
+      }, null, { polling: 200, timeout: 20000 }).then(() => pg.waitForTimeout(300));
+
+      const a = await open();
+      const hello = await a.pg.evaluate(() => handle({ type: 'helperHello' }, {}));
+      check('helper: answers hello', hello.ok && hello.version === '1.0.0', hello);
+      await a.pg.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
+      await settle(a.pg);
+      await a.pg.evaluate(() => browser.runtime.sendMessage({ type: 'setBookmark', bookmark: { key: 'www.diyaudio.com:1000042', threadKey: 'www.diyaudio.com:12345', postId: '1000042', postNumber: 42, page: 3, author: 'x', tags: ['woofer'], note: '', url: 'u', excerpt: 'x' } }));
+      await settle(a.pg);
+      const D = path.join(folder, 'threads', 'diyaudio.com', '12345-sample-speaker-build-thread');
+      const exists = (p) => fs.existsSync(path.join(D, p));
+      check('helper: page files on disk', ['pages/page-0003.html', 'text/page-0003.md', 'data/page-0003.json', 'originals/page-0003.html', 'index.html', 'thread.json'].every(exists));
+      check('helper: library index and bookmarks on disk', fs.existsSync(path.join(folder, 'index.html')) && JSON.parse(fs.readFileSync(path.join(folder, 'bookmarks.json'), 'utf8')).bookmarks.length === 1);
+      const fileNames = fs.readdirSync(path.join(D, 'files'));
+      const png = fileNames.find((n) => /\.png$/.test(n));
+      check('helper: image saved byte for byte', png && fs.readFileSync(path.join(D, 'files', png)).equals(PNG), fileNames);
+      check('helper: attachment saved', fileNames.some((n) => /crossover-revC\.pdf$/.test(n)), fileNames);
+      check('helper: no temporary files left', !fs.readdirSync(path.join(D, 'pages')).some((n) => n.startsWith('.tk-')));
+      const md = fs.readFileSync(path.join(D, 'text', 'page-0003.md'), 'utf8');
+      check('helper: text file is readable', md.includes('## #42'), md.slice(0, 200));
+
+      // Unchanged revisit: nothing is rewritten
+      const before = fs.statSync(path.join(D, 'pages', 'page-0003.html')).mtimeMs;
+      await a.pg.waitForTimeout(50);
+      await a.pg.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: false }));
+      await a.pg.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
+      await settle(a.pg);
+      check('helper: unchanged revisit rewrites nothing', fs.statSync(path.join(D, 'pages', 'page-0003.html')).mtimeMs === before);
+
+      // The helper keeps everything inside the chosen folder
+      const escape = await a.pg.evaluate((f) => TKFolder.helper('write', { root: f, path: '../escaped.txt', text: 'x' }).then(() => 'written', (e) => e.message), folder);
+      check('helper: refuses paths outside the folder', escape !== 'written' && !fs.existsSync(path.join(work, 'escaped.txt')), escape);
+      a.proc.kill(); await a.ctx.close();
+
+      // A new computer / empty Firefox profile: rebuild the library from the folder
+      const b = await open();
+      const res = await b.pg.evaluate(() => handle({ type: 'folderRebuild' }, {}));
+      check('helper: rebuild reads pages, posts, files and bookmarks back', res.pages === 1 && res.posts === 3 && res.files === 2 && res.bookmarks === 1, res);
+      const counts = await b.pg.evaluate(() => TKDB.counts());
+      check('helper: rebuilt library is searchable', counts.posts === 3 && counts.search === 3 && counts.bookmarks === 1, counts);
+      b.proc.kill(); await b.ctx.close();
+
+      // The add-on says so clearly when the helper isn't installed
+      const c = await browser.newContext();
+      await c.addInitScript({ path: path.join(__dirname, 'mock-browser.js') });
+      await c.route('**/*', (route) => context._tkRoute(route));
+      const cp = await c.newPage();
+      await cp.goto(THREAD + 'page-3');
+      for (const f of ['src/zip.js', 'src/db.js', 'src/format.js', 'src/folder.js', 'src/background.js']) await cp.addScriptTag({ url: ORIGIN + '/__ext/' + f });
+      const missing = await cp.evaluate(() => handle({ type: 'helperHello' }, {}).then(() => 'ok', (e) => e.message));
+      check('helper: missing helper gives a clear error', /No such native application/.test(missing), missing);
+      await c.close();
+    }
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+
   /* ---- 7. Upgrading a library saved by version 0.1.x ---- */
   const ctx2 = await browser.newContext();
   await ctx2.addInitScript({ path: path.join(__dirname, 'mock-browser.js') });

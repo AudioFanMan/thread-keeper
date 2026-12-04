@@ -19,6 +19,23 @@
         return undefined;
       },
       getURL: (p) => location.origin + '/' + p,
+      // Native messaging: the test runner bridges window.__tkNative to the real helper program.
+      connectNative() {
+        const onMsg = [], onDisc = [];
+        const port = {
+          onMessage: { addListener: (fn) => onMsg.push(fn) },
+          onDisconnect: { addListener: (fn) => onDisc.push(fn) },
+          postMessage(msg) {
+            if (typeof window.__tkNative !== 'function') {
+              setTimeout(() => onDisc.forEach((fn) => fn({ error: { message: 'No such native application thread_keeper_helper' } })), 0);
+              return;
+            }
+            window.__tkNative(JSON.parse(JSON.stringify(msg))).then((r) => onMsg.forEach((fn) => fn(r)));
+          },
+          disconnect() {},
+        };
+        return port;
+      },
     },
     storage: {
       local: {
