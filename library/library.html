@@ -13,6 +13,7 @@
       <a href="#search" data-view="search">Search</a>
       <a href="#threads" data-view="threads">Threads</a>
       <a href="#contents" data-view="contents">Contents</a>
+      <a href="#ask" data-view="ask">Ask an AI</a>
       <a href="#pages" data-view="pages">Saved pages</a>
       <a href="#settings" data-view="settings">Settings</a>
       <a href="#welcome" data-view="welcome">Help</a>
@@ -108,6 +109,49 @@
         <span id="toc-msg" class="muted"></span>
       </div>
       <div id="toc"></div>
+    </section>
+
+    <!-- Ask an AI -->
+    <section id="view-ask" class="view">
+      <h2>Ask an AI about a thread</h2>
+      <p class="muted">Thread Keeper turns saved posts into a file you can give to Claude, ChatGPT, Gemini or any other AI, so it can answer questions about a thread it can't read on the forum. Asking two of them the same question is a good way to compare answers.</p>
+      <form id="ask-form" class="ask">
+        <fieldset>
+          <legend>1. What to include</legend>
+          <label class="check"><input type="radio" name="ask-scope" value="thread" checked> A thread</label>
+          <div class="ask-sub" data-for="thread">
+            <label>Thread <select id="ask-thread"></select></label>
+            <label class="inline-num">Pages <input type="number" id="ask-from" min="1" value="1"> to <input type="number" id="ask-to" min="1" value="1"></label>
+            <span id="ask-thread-info" class="muted"></span>
+          </div>
+          <label class="check"><input type="radio" name="ask-scope" value="bookmarks"> My bookmarked posts</label>
+          <div class="ask-sub" data-for="bookmarks">
+            <label>Thread <select id="ask-bm-thread"><option value="">All threads</option></select></label>
+            <label>Only with tag <input id="ask-bm-tag" list="ask-tags" placeholder="any tag"></label>
+            <datalist id="ask-tags"></datalist>
+          </div>
+          <label class="check"><input type="radio" name="ask-scope" value="search"> The posts my last search found</label>
+          <div class="ask-sub" data-for="search"><span id="ask-search-info" class="muted"></span></div>
+        </fieldset>
+        <fieldset>
+          <legend>2. Which AI</legend>
+          <div class="ask-targets">
+            <label class="check"><input type="radio" name="ask-target" value="claude" checked> Claude</label>
+            <label class="check"><input type="radio" name="ask-target" value="chatgpt"> ChatGPT</label>
+            <label class="check"><input type="radio" name="ask-target" value="gemini"> Gemini</label>
+            <label class="check"><input type="radio" name="ask-target" value="other"> Another AI</label>
+          </div>
+          <p id="ask-target-tip" class="muted"></p>
+          <label class="inline-num">Split into files of at most <input type="number" id="ask-words" min="1000" step="1000" value="100000"> words</label>
+        </fieldset>
+        <fieldset>
+          <legend>3. Your question (optional)</legend>
+          <textarea id="ask-question" rows="3" placeholder="e.g. Which crossover revision did people end up recommending, and why?"></textarea>
+        </fieldset>
+        <button type="submit" class="primary">Make the file</button>
+        <span id="ask-msg" class="muted"></span>
+      </form>
+      <div id="ask-out"></div>
     </section>
 
     <!-- Saved pages -->
@@ -226,6 +270,7 @@
 
   <script src="../src/zip.js"></script>
   <script src="../src/db.js"></script>
+  <script src="../src/format.js"></script>
   <script src="library.js"></script>
 </body>
 </html>

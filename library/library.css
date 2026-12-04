@@ -133,3 +133,20 @@ dialog label { display: grid; gap: 3px; margin: 8px 0; font-weight: 600; }
 dialog small { font-weight: 400; color: var(--muted); }
 .dialog-actions { display: flex; gap: 8px; margin-top: 12px; }
 .empty { padding: 30px; text-align: center; color: var(--muted); background: var(--card); border: 1px dashed var(--line); border-radius: 8px; }
+
+/* Ask an AI */
+.ask { display: grid; gap: 12px; max-width: 760px; }
+.ask fieldset { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 10px 14px 12px; display: grid; gap: 6px; }
+.ask legend { font-weight: 600; padding: 0 4px; }
+.ask-sub { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 0 0 6px 24px; }
+.ask-sub[hidden] { display: none; }
+.ask-sub select { max-width: 420px; }
+.ask-targets { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.ask label.inline-num { display: flex; align-items: center; gap: 6px; }
+.ask label.inline-num input { width: 90px; }
+.ask textarea { width: 100%; }
+.ask > button { justify-self: start; }
+.ask-parts { list-style: none; padding: 0; margin: 14px 0 0; max-width: 760px; }
+.ask-parts li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 6px; }
+.ask-parts .name { font-weight: 600; flex: 1; min-width: 200px; word-break: break-all; }
+.ask-steps { max-width: 760px; }

@@ -264,10 +264,13 @@ Thread Keeper only writes pages here when they are new or have changed.
     const intro = aiIntro(target, scope);
     const q = question ? question.trim() : '';
     const words = (s) => (s.match(/\S+/g) || []).length;
+    // Posts from several threads (bookmarks, search results) say which thread they're from.
+    const manyThreads = new Set(posts.map((p) => p.threadKey)).size > 1;
     const pieces = posts.map((p) => {
       const bm = bookmarks && bookmarks.get(p.key);
-      if (!isClaude) return postMarkdown(p, bm);
+      if (!isClaude) return manyThreads ? postMarkdown(p, bm).replace('\n', `\nThread: ${p.threadTitle || p.threadKey}\n`) : postMarkdown(p, bm);
       const attrs = [`number="${p.postNumber || ''}"`, `author="${esc(p.author)}"`, `date="${day(p.datetime)}"`, `url="${esc(p.url)}"`];
+      if (manyThreads) attrs.push(`thread="${esc(p.threadTitle || p.threadKey)}"`);
       if (bm && bm.tags && bm.tags.length) attrs.push(`my_tags="${esc(bm.tags.join(', '))}"`);
       const quoted = Array.from(new Set((p.quotes || []).map((q2) => q2.author).filter(Boolean)));
       if (quoted.length) attrs.push(`replying_to="${esc(quoted.join(', '))}"`);
@@ -290,7 +293,7 @@ Thread Keeper only writes pages here when they are new or have changed.
       const partNote = parts.length > 1 ? `This is part ${i + 1} of ${parts.length}.${i === 0 ? ' Wait for all parts before answering.' : ''}` : '';
       let text;
       if (isClaude) {
-        text = [intro, partNote, `<thread title="${esc(title)}">`, items.join('\n\n'), '</thread>',
+        text = [intro, partNote, manyThreads ? '<posts>' : `<thread title="${esc(title)}">`, items.join('\n\n'), manyThreads ? '</posts>' : '</thread>',
           q && i === parts.length - 1 ? `\n<question>\n${q}\n</question>` : ''].filter(Boolean).join('\n');
       } else {
         text = [intro, partNote, `# ${title}`, '', items.join('\n\n---\n\n'),

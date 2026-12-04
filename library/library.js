@@ -371,6 +371,7 @@ async function renderThreads() {
       have.size ? el('a', { href: readerHash(t.threadKey, first) }, el('button', { type: 'button' }, 'Read offline')) : null,
       el('button', { type: 'button', onclick: () => { state.pendingThread = t.threadKey; location.hash = '#search'; } }, 'Search this thread'),
       el('a', { href: '#contents/' + encodeURIComponent(t.threadKey) }, el('button', { type: 'button' }, 'Contents')),
+      have.size ? el('a', { href: '#ask/' + encodeURIComponent(t.threadKey) }, el('button', { type: 'button' }, 'Ask an AI')) : null,
       el('a', { href: t.url, target: '_blank', rel: 'noopener' }, el('button', { type: 'button' }, 'Open on forum ↗')),
       el('button', {
         type: 'button',
@@ -747,6 +748,7 @@ async function route() {
     case 'pages': await renderPages(); break;
     case 'snapshot': await renderSnapshot(decodeURIComponent(rest.join('/'))); break;
     case 'settings': await renderSettings(); break;
+    case 'ask': renderAsk(rest[0] ? decodeURIComponent(rest[0]) : null); break;
     case 'welcome': window.scrollTo(0, 0); break;
     default:
       fillThreadSelect($('#f-thread'), { all: 'All threads' });
@@ -755,6 +757,199 @@ async function route() {
       runSearch();
       $('#q').focus();
   }
+}
+
+
+/* ---------- ask an AI ---------- */
+
+const AI_HELP = {
+  claude: {
+    words: 100000,
+    link: ['Open Claude ↗', 'https://claude.ai/new'],
+    tip: 'In a Claude chat, attach the file(s) with the + button, then ask your question. For a thread you ask about often, add the files to a Claude Project instead, so every chat in it can use them.',
+  },
+  chatgpt: {
+    words: 60000,
+    link: ['Open ChatGPT ↗', 'https://chatgpt.com/'],
+    tip: 'In a ChatGPT chat, attach the file(s) with the + button, then ask. You can also add them to a ChatGPT Project.',
+  },
+  gemini: {
+    words: 300000,
+    link: ['Open Gemini ↗', 'https://gemini.google.com/app'],
+    tip: 'In Gemini, attach the file(s) with the + button, then ask. Gemini accepts very long files, so the parts can be bigger.',
+  },
+  other: {
+    words: 20000,
+    link: null,
+    tip: 'The file is plain Markdown text, which any AI can read. If yours can’t take files, use Copy and paste each part into the chat, one at a time.',
+  },
+};
+
+function askScope() { return ($('input[name="ask-scope"]:checked') || {}).value || 'thread'; }
+function askTarget() { return ($('input[name="ask-target"]:checked') || {}).value || 'claude'; }
+
+function askShowScope() {
+  const scope = askScope();
+  $$('#ask-form .ask-sub').forEach((d) => { d.hidden = d.dataset.for !== scope; });
+}
+
+function askThreadInfo() {
+  const t = state.threads.get($('#ask-thread').value);
+  if (!t) { $('#ask-thread-info').textContent = 'No saved threads yet.'; return; }
+  const pages = (t.pages || []).slice().sort((a, b) => a - b);
+  const last = Math.max(t.lastPage || 1, ...pages);
+  $('#ask-from').max = last;
+  $('#ask-to').max = last;
+  const from = parseInt($('#ask-from').value, 10) || 1;
+  const to = parseInt($('#ask-to').value, 10) || last;
+  const inRange = pages.filter((p) => p >= from && p <= to).length;
+  $('#ask-thread-info').textContent = `${inRange} of ${to - from + 1} pages in this range are saved`;
+}
+
+function askSetThread(key) {
+  const t = state.threads.get(key);
+  if (!t) return;
+  $('#ask-thread').value = key;
+  const pages = t.pages || [];
+  $('#ask-from').value = pages.length ? Math.min(...pages) : 1;
+  $('#ask-to').value = Math.max(t.lastPage || 1, ...pages);
+  askThreadInfo();
+}
+
+function askTargetChanged() {
+  const h = AI_HELP[askTarget()];
+  $('#ask-words').value = h.words;
+  const tip = $('#ask-target-tip');
+  tip.textContent = h.tip + ' ';
+  if (h.link) tip.append(el('a', { href: h.link[1], target: '_blank', rel: 'noopener' }, h.link[0]));
+}
+
+function renderAsk(threadKey) {
+  fillThreadSelect($('#ask-thread'));
+  // Only threads with saved pages can be exported whole
+  $$('#ask-thread option').forEach((o) => { if (!state.threads.has(o.value)) o.remove(); });
+  fillThreadSelect($('#ask-bm-thread'), { all: 'All threads' });
+  const tags = new Set();
+  state.bookmarks.forEach((b) => (b.tags || []).forEach((t) => tags.add(t)));
+  $('#ask-tags').textContent = '';
+  Array.from(tags).sort().forEach((t) => $('#ask-tags').append(el('option', { value: t })));
+  if (threadKey && state.threads.has(threadKey)) {
+    $('input[name="ask-scope"][value="thread"]').checked = true;
+    askSetThread(threadKey);
+  } else if (!state.askReady) askSetThread($('#ask-thread').value);
+  state.askReady = true;
+  const q = $('#q').value.trim();
+  $('#ask-search-info').textContent = state.results.length
+    ? `${state.results.length.toLocaleString()} posts${q ? ` found for “${q}”` : ''}. Change them on the Search page.`
+    : 'Search first (on the Search page), then come back here.';
+  if (!$('#ask-target-tip').textContent) askTargetChanged();
+  askShowScope();
+  askThreadInfo();
+}
+
+const byThreadAndNumber = (a, b) => String(a.threadKey).localeCompare(String(b.threadKey))
+  || (a.postNumber || 0) - (b.postNumber || 0) || (a.datetime || '').localeCompare(b.datetime || '');
+
+/** Full posts (with formatted text) for the chosen scope, plus a title and a description for the AI. */
+async function askCollect() {
+  const scope = askScope();
+  if (scope === 'thread') {
+    const key = $('#ask-thread').value;
+    const t = state.threads.get(key);
+    if (!t) throw new Error('Choose a thread.');
+    let from = parseInt($('#ask-from').value, 10) || 1;
+    let to = parseInt($('#ask-to').value, 10) || from;
+    if (from > to) [from, to] = [to, from];
+    const pages = (t.pages || []).filter((p) => p >= from && p <= to).sort((a, b) => a - b);
+    if (!pages.length) throw new Error('None of those pages are saved yet.');
+    const posts = [];
+    for (const page of pages) posts.push(...await TKDB.postsOnPage(key, page));
+    const last = Math.max(t.lastPage || 1, ...(t.pages || []));
+    const range = from === 1 && to >= last ? 'the forum thread' : `pages ${from} to ${to} of the forum thread`;
+    const gaps = pages.length < to - from + 1 ? ` (${pages.length} of those ${to - from + 1} pages; the rest were not saved)` : '';
+    return { title: t.title || key, scope: `${range} “${t.title}”${gaps}`, posts };
+  }
+  if (scope === 'bookmarks') {
+    const key = $('#ask-bm-thread').value;
+    const tag = $('#ask-bm-tag').value.trim().toLowerCase();
+    const list = Array.from(state.bookmarks.values())
+      .filter((b) => (!key || b.threadKey === key) && (!tag || (b.tags || []).some((t) => t.toLowerCase() === tag)));
+    if (!list.length) throw new Error('No bookmarks match.');
+    const posts = [];
+    for (const b of list) {
+      // A bookmark imported without its post still has its excerpt
+      posts.push((await TKDB.get('posts', b.key)) || {
+        key: b.key, threadKey: b.threadKey, threadTitle: b.threadTitle, postNumber: b.postNumber, author: b.author,
+        datetime: b.datetime, url: b.url, text: b.excerpt || '',
+      });
+    }
+    posts.sort(byThreadAndNumber);
+    const title = key ? 'Bookmarks in ' + threadTitle(key) : 'My bookmarked posts';
+    return { title, scope: `posts I bookmarked${tag ? ` with the tag “${tag}”` : ''}${key ? ` in the thread “${threadTitle(key)}”` : ''}`, posts };
+  }
+  if (!state.results.length) throw new Error('Search first, on the Search page.');
+  const posts = [];
+  for (const r of state.results) {
+    const full = await TKDB.get('posts', r.p.key);
+    if (full) posts.push(full);
+  }
+  posts.sort(byThreadAndNumber);
+  const q = $('#q').value.trim();
+  return { title: 'Search ' + (q || 'results'), scope: `posts found by searching my saved threads${q ? ` for “${q}”` : ''}`, posts };
+}
+
+async function makeAskFiles() {
+  const msg = $('#ask-msg');
+  const out = $('#ask-out');
+  out.textContent = '';
+  msg.textContent = 'Collecting posts…';
+  let picked;
+  try {
+    picked = await askCollect();
+  } catch (e) {
+    msg.textContent = e.message;
+    return;
+  }
+  const target = askTarget();
+  const parts = TKFormat.aiExport({
+    target,
+    title: picked.title,
+    scope: picked.scope,
+    posts: picked.posts,
+    bookmarks: state.bookmarks,
+    question: $('#ask-question').value,
+    wordsPerPart: Math.max(1000, parseInt($('#ask-words').value, 10) || AI_HELP[target].words),
+  });
+  const words = parts.reduce((n, p) => n + p.words, 0);
+  const who = TKFormat.AI_TARGETS[target].label;
+  msg.textContent = `${picked.posts.length.toLocaleString()} posts, about ${words.toLocaleString()} words, in ${parts.length} file${parts.length > 1 ? 's' : ''} for ${who}.`;
+  const list = el('ol', { class: 'ask-parts' });
+  for (const part of parts) {
+    const status = el('span', { class: 'muted' });
+    list.append(el('li', {},
+      el('span', { class: 'name' }, part.name),
+      el('span', { class: 'muted' }, `${part.words.toLocaleString()} words`),
+      el('button', { type: 'button', onclick: () => download(part.name, part.text, 'text/markdown') }, 'Download'),
+      el('button', {
+        type: 'button',
+        onclick: async () => {
+          await navigator.clipboard.writeText(part.text);
+          status.textContent = 'Copied';
+        },
+      }, 'Copy'),
+      status));
+  }
+  const all = parts.length > 1
+    ? el('button', { type: 'button', class: 'primary', onclick: () => parts.forEach((p, i) => setTimeout(() => download(p.name, p.text, 'text/markdown'), i * 400)) }, `Download all ${parts.length} files`)
+    : null;
+  const steps = el('div', { class: 'ask-steps' },
+    el('p', {}, parts.length > 1
+      ? `Give ${who} all ${parts.length} files in the same chat (attach them together if you can), then ask.`
+      : `Give ${who} this file, then ask.`),
+    words > 150000 && target !== 'gemini'
+      ? el('p', { class: 'muted' }, 'That’s a lot of text for one chat. If the AI says it’s too long, choose fewer pages, or use bookmarks or a search to pick the posts that matter.')
+      : null);
+  out.append(list, all || '', steps);
 }
 
 /* ---------- wiring ---------- */
@@ -779,6 +974,12 @@ function wire() {
   });
 
   $('#pages-filter').addEventListener('input', drawPages);
+
+  $$('input[name="ask-scope"]').forEach((r) => r.addEventListener('change', askShowScope));
+  $$('input[name="ask-target"]').forEach((r) => r.addEventListener('change', askTargetChanged));
+  $('#ask-thread').addEventListener('change', (e) => askSetThread(e.target.value));
+  ['#ask-from', '#ask-to'].forEach((s) => $(s).addEventListener('input', askThreadInfo));
+  $('#ask-form').addEventListener('submit', (e) => { e.preventDefault(); makeAskFiles(); });
 
   $('#settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();

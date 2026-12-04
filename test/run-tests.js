@@ -281,6 +281,61 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   const html = await lib.evaluate(() => tocHtml('www.diyaudio.com:12345'));
   check('web page index', html.includes('<h2>schematic</h2>') && html.includes(THREAD + 'post-1000041'));
 
+  // Ask an AI
+  await lib.goto(LIB + '#threads');
+  await lib.waitForSelector('.thread-card');
+  await lib.click('.thread-card >> text=Ask an AI');
+  await lib.waitForSelector('#view-ask.active');
+  check('ask: thread preselected with its saved pages', (await lib.inputValue('#ask-thread')) === 'www.diyaudio.com:12345' && (await lib.inputValue('#ask-from')) === '3' && (await lib.inputValue('#ask-to')) === '41');
+  check('ask: says how many pages are saved', (await lib.textContent('#ask-thread-info')) === '1 of 39 pages in this range are saved');
+  check('ask: Claude tip and link', (await lib.textContent('#ask-target-tip')).includes('Claude Project') && (await lib.getAttribute('#ask-target-tip a', 'href')) === 'https://claude.ai/new');
+  await lib.fill('#ask-question', 'Which crossover revision is final?');
+  await lib.click('#ask-form button[type=submit]');
+  await lib.waitForSelector('.ask-parts li');
+  check('ask: one file for 3 posts', (await lib.locator('.ask-parts li').count()) === 1 && /^3 posts/.test(await lib.textContent('#ask-msg')), await lib.textContent('#ask-msg'));
+  if (SHOTS) await lib.screenshot({ path: path.join(SHOTS, '5b-library-ask.png'), fullPage: true });
+  let [adl] = await Promise.all([lib.waitForEvent('download'), lib.click('.ask-parts li >> text=Download')]);
+  let txt = fs.readFileSync(await adl.path(), 'utf8');
+  check('ask: Claude file name', adl.suggestedFilename() === 'Design-Sample-Speaker-Build-Thread-for-claude.md', adl.suggestedFilename());
+  check('ask: Claude file has tagged posts, my tags and the question',
+    txt.includes('<thread title="Design Sample Speaker Build Thread">') && /<post number="41" author="SampleDesigner" date="2008-03-14" url="[^"]+" my_tags="schematic, BOM">/.test(txt)
+    && txt.includes('<my_note>Rev C crossover + parts list</my_note>') && txt.includes('replying_to="SampleDesigner"')
+    && txt.trim().endsWith('<question>\nWhich crossover revision is final?\n</question>')
+    && txt.includes('cite the post numbers'), txt);
+  // Another AI: Markdown, smaller parts
+  await lib.check('input[name="ask-target"][value="chatgpt"]');
+  check('ask: ChatGPT suggests its own size', (await lib.inputValue('#ask-words')) === '60000');
+  await lib.fill('#ask-words', '1000');
+  await lib.click('#ask-form button[type=submit]');
+  await lib.waitForFunction(() => /for ChatGPT/.test(document.getElementById('ask-msg').textContent));
+  [adl] = await Promise.all([lib.waitForEvent('download'), lib.click('.ask-parts li >> text=Download')]);
+  txt = fs.readFileSync(await adl.path(), 'utf8');
+  check('ask: ChatGPT gets Markdown', /-for-chatgpt\.md$/.test(adl.suggestedFilename()) && txt.includes('# Design Sample Speaker Build Thread') && txt.includes('## #41 · SampleDesigner · 2008-03-14') && !txt.includes('<post'), txt.slice(0, 300));
+  // Bookmarks with a tag
+  await lib.check('input[name="ask-scope"][value="bookmarks"]');
+  check('ask: bookmark options appear', await lib.isVisible('#ask-bm-tag') && !(await lib.isVisible('#ask-thread')));
+  await lib.fill('#ask-bm-tag', 'measurements');
+  await lib.click('#ask-form button[type=submit]');
+  await lib.waitForFunction(() => /^1 post/.test(document.getElementById('ask-msg').textContent));
+  check('ask: only the tagged bookmark', true);
+  // Search results
+  await lib.evaluate(() => { location.hash = '#search'; });
+  await lib.waitForSelector('#view-search.active');
+  await lib.fill('#q', 'notch');
+  await lib.waitForFunction(() => document.querySelectorAll('.result').length === 1);
+  await lib.evaluate(() => { location.hash = '#ask'; });
+  await lib.waitForSelector('#view-ask.active');
+  await lib.check('input[name="ask-scope"][value="search"]');
+  check('ask: knows the last search', /1 posts found for “notch”/.test(await lib.textContent('#ask-search-info')), await lib.textContent('#ask-search-info'));
+  await lib.click('#ask-form button[type=submit]');
+  await lib.waitForFunction(() => /^1 post/.test(document.getElementById('ask-msg').textContent));
+  check('ask: search results exported', true);
+  // Several threads: each post says which thread it is from
+  const multi = await lib.evaluate(() => TKFormat.aiExport({ target: 'claude', title: 't', scope: 's', posts: [
+    { key: 'a', threadKey: 'h:1', threadTitle: 'One', postNumber: 1, author: 'x', text: 'a' },
+    { key: 'b', threadKey: 'h:2', threadTitle: 'Two', postNumber: 2, author: 'y', text: 'b' }], wordsPerPart: 100000 })[0].text);
+  check('ask: posts from several threads are labelled', multi.includes('<posts>') && multi.includes('thread="One"') && multi.includes('thread="Two"'), multi);
+
   await lib.goto(LIB + '#pages');
   await lib.waitForSelector('#pages-body tr');
   check('saved pages list', (await lib.locator('#pages-body tr').count()) === 1);
