@@ -48,10 +48,12 @@
 
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i];
+      // `data` may be a function that loads it, so big archives are read one entry at a time.
+      const data = typeof e.data === 'function' ? await e.data() : e.data;
       let raw;
-      if (typeof e.data === 'string') raw = enc.encode(e.data);
-      else if (e.data instanceof Uint8Array) raw = e.data;
-      else raw = new Uint8Array(await e.data.arrayBuffer());
+      if (typeof data === 'string') raw = enc.encode(data);
+      else if (data instanceof Uint8Array) raw = data;
+      else raw = new Uint8Array(await data.arrayBuffer());
       const crc = crc32(raw);
       let method = 0;
       let body = raw;
@@ -77,7 +79,7 @@
       local.setUint16(26, name.length, true);
       local.setUint16(28, 0, true);
       // Keep the original Blob for stored files, so big images need not stay in memory.
-      parts.push(local.buffer, name, method === 0 && e.data instanceof Blob ? e.data : new Blob([body]));
+      parts.push(local.buffer, name, method === 0 && data instanceof Blob ? data : new Blob([body]));
 
       const cd = new DataView(new ArrayBuffer(46));
       cd.setUint32(0, 0x02014b50, true);

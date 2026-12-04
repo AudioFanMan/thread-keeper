@@ -370,6 +370,43 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   await pop.waitForTimeout(400);
   if (SHOTS) await pop.screenshot({ path: path.join(SHOTS, '8-popup-on.png') });
 
+  /* ---- 7. Upgrading a library saved by version 0.1.x ---- */
+  const ctx2 = await browser.newContext();
+  await ctx2.addInitScript({ path: path.join(__dirname, 'mock-browser.js') });
+  await ctx2.route('**/*', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!DOCTYPE html><title>x</title>' }));
+  const up = await ctx2.newPage();
+  await up.route('**/__ext/**', (route) => {
+    const file = path.join(ROOT, new URL(route.request().url()).pathname.slice('/__ext/'.length));
+    route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(file) });
+  });
+  await up.goto(ORIGIN + '/blank');
+  await up.evaluate(() => new Promise((resolve, reject) => {
+    // The old (version 1) layout, with two posts in it
+    const req = indexedDB.open('thread-keeper', 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      const posts = db.createObjectStore('posts', { keyPath: 'key' });
+      posts.createIndex('threadKey', 'threadKey');
+      db.createObjectStore('pages', { keyPath: 'url' }).createIndex('threadKey', 'threadKey');
+      db.createObjectStore('snapshots', { keyPath: 'url' });
+      db.createObjectStore('threads', { keyPath: 'threadKey' });
+      db.createObjectStore('bookmarks', { keyPath: 'key' }).createIndex('threadKey', 'threadKey');
+      db.createObjectStore('files', { keyPath: 'url' }).createIndex('threadKey', 'threadKey');
+      posts.put({ key: 'h:1', postId: '1', threadKey: 'h:9', page: 2, postNumber: 21, text: 'old post one', html: '<b>old</b>', images: ['x'], attachments: [] });
+      posts.put({ key: 'h:2', postId: '2', threadKey: 'h:9', page: 3, postNumber: 41, text: 'old post two', html: '', images: [], attachments: [{ name: 'a.pdf', url: 'u' }] });
+    };
+    req.onsuccess = () => { req.result.close(); resolve(); };
+    req.onerror = () => reject(req.error);
+  }));
+  await up.addScriptTag({ url: ORIGIN + '/__ext/src/db.js' });
+  const upgraded = await up.evaluate(async () => ({
+    search: (await TKDB.getAll('search')).map((r) => [r.key, r.text, r.imgCount, r.attCount, r.attNames, 'html' in r]),
+    page3: (await TKDB.postsOnPage('h:9', 3)).map((p) => p.key),
+  }));
+  check('old library: search index built on upgrade', JSON.stringify(upgraded.search) === JSON.stringify([['h:1', 'old post one', 1, 0, '', false], ['h:2', 'old post two', 0, 1, 'a.pdf', false]]), upgraded.search);
+  check('old library: posts found by page after upgrade', JSON.stringify(upgraded.page3) === '["h:2"]', upgraded.page3);
+  await ctx2.close();
+
   const outside = requests.filter((u) => !u.startsWith(ORIGIN));
   check('no requests outside the simulated forum', outside.length === 0, outside);
 

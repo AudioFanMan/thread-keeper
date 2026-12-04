@@ -93,9 +93,10 @@ async function loadMeta() {
 
 async function loadPosts(force) {
   if (!force && state.posts.length && Date.now() - state.postsLoadedAt < 5000) return;
-  const posts = await TKDB.getAll('posts');
+  // The slim search copies (no formatted bodies), so large libraries stay light in memory.
+  const posts = await TKDB.getAll('search');
   for (const p of posts) {
-    p._hay = (p.text + '\n' + (p.attachments || []).map((a) => a.name).join(' ')).toLowerCase();
+    p._hay = (p.text + '\n' + (p.attNames || '')).toLowerCase();
     p._author = (p.author || '').toLowerCase();
   }
   state.posts = posts;
@@ -233,8 +234,8 @@ function runSearch() {
     if (threadKey && p.threadKey !== threadKey) continue;
     const bm = state.bookmarks.get(p.key);
     if (onlyBm && !bm) continue;
-    if (withAtt && !(p.attachments && p.attachments.length)) continue;
-    if (withImg && !(p.images && p.images.length)) continue;
+    if (withAtt && !p.attCount) continue;
+    if (withImg && !p.imgCount) continue;
     if (q.authors.length && !q.authors.some((a) => p._author.includes(a))) continue;
     if (q.tags.length && !(bm && q.tags.every((t) => (bm.tags || []).some((bt) => bt.toLowerCase().includes(t))))) continue;
     if (q.exclude.some((x) => p._hay.includes(x))) continue;
@@ -309,8 +310,8 @@ function showMoreResults() {
       el('span', {}, fmtDate(p.datetime)),
       $('#f-thread').value ? null : el('span', {}, threadTitle(p.threadKey)),
       el('span', {}, `page ${p.page}`),
-      p.attachments && p.attachments.length ? el('span', {}, `📎 ${p.attachments.length}`) : null,
-      p.images && p.images.length ? el('span', {}, `🖼 ${p.images.length}`) : null,
+      p.attCount ? el('span', {}, `📎 ${p.attCount}`) : null,
+      p.imgCount ? el('span', {}, `🖼 ${p.imgCount}`) : null,
       bm ? (bm.tags || []).map((t) => el('span', { class: 'tag' }, t)) : null,
       el('a', { href: p.url, target: '_blank', rel: 'noopener' }, 'on forum ↗'),
     );
@@ -416,9 +417,7 @@ async function renderReader(threadKey, page, postId) {
   const foot = $('#reader-foot');
   box.textContent = 'Loading…';
   const t = state.threads.get(threadKey);
-  const posts = (await TKDB.getAll('posts', 'threadKey', threadKey))
-    .filter((p) => p.page === page)
-    .sort((a, b) => (a.postNumber || 0) - (b.postNumber || 0) || (a.datetime || '').localeCompare(b.datetime || ''));
+  const posts = await TKDB.postsOnPage(threadKey, page);
   const pages = t ? t.pages || [] : [];
   const last = t ? Math.max(t.lastPage || 1, ...pages) : page;
   const idx = pages.indexOf(page);

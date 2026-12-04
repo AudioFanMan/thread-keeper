@@ -3,26 +3,65 @@
   'use strict';
 
   const DB_NAME = 'thread-keeper';
-  const DB_VERSION = 1;
-  const STORES = ['posts', 'pages', 'snapshots', 'threads', 'bookmarks', 'files'];
+  const DB_VERSION = 2;
+  const STORES = ['posts', 'search', 'pages', 'snapshots', 'threads', 'bookmarks', 'files'];
+
+  /**
+   * The slim copy of a post that search loads: everything except its formatted body and
+   * image lists, so the library can hold tens of thousands of posts in memory cheaply.
+   */
+  function searchRecord(p) {
+    return {
+      key: p.key,
+      host: p.host,
+      postId: p.postId,
+      postNumber: p.postNumber,
+      author: p.author,
+      datetime: p.datetime,
+      url: p.url,
+      text: p.text,
+      threadKey: p.threadKey,
+      threadTitle: p.threadTitle,
+      page: p.page,
+      imgCount: (p.images || []).length,
+      attCount: (p.attachments || []).length,
+      attNames: (p.attachments || []).map((a) => a.name).join(' '),
+    };
+  }
   let dbPromise = null;
 
   function open() {
     if (dbPromise) return dbPromise;
     dbPromise = new Promise((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => {
+      req.onupgradeneeded = (event) => {
         const db = req.result;
-        const posts = db.createObjectStore('posts', { keyPath: 'key' });
-        posts.createIndex('threadKey', 'threadKey');
-        const pages = db.createObjectStore('pages', { keyPath: 'url' });
-        pages.createIndex('threadKey', 'threadKey');
-        db.createObjectStore('snapshots', { keyPath: 'url' });
-        db.createObjectStore('threads', { keyPath: 'threadKey' });
-        const bookmarks = db.createObjectStore('bookmarks', { keyPath: 'key' });
-        bookmarks.createIndex('threadKey', 'threadKey');
-        const files = db.createObjectStore('files', { keyPath: 'url' });
-        files.createIndex('threadKey', 'threadKey');
+        const tx = req.transaction;
+        if (event.oldVersion < 1) {
+          const posts = db.createObjectStore('posts', { keyPath: 'key' });
+          posts.createIndex('threadKey', 'threadKey');
+          const pages = db.createObjectStore('pages', { keyPath: 'url' });
+          pages.createIndex('threadKey', 'threadKey');
+          db.createObjectStore('snapshots', { keyPath: 'url' });
+          db.createObjectStore('threads', { keyPath: 'threadKey' });
+          const bookmarks = db.createObjectStore('bookmarks', { keyPath: 'key' });
+          bookmarks.createIndex('threadKey', 'threadKey');
+          const files = db.createObjectStore('files', { keyPath: 'url' });
+          files.createIndex('threadKey', 'threadKey');
+        }
+        if (event.oldVersion < 2) {
+          // Version 2: posts can be looked up by page, and search gets its own slim store.
+          const posts = tx.objectStore('posts');
+          posts.createIndex('threadPage', ['threadKey', 'page']);
+          const search = db.createObjectStore('search', { keyPath: 'key' });
+          search.createIndex('threadKey', 'threadKey');
+          posts.openCursor().onsuccess = (e) => {
+            const cursor = e.target.result;
+            if (!cursor) return;
+            search.put(searchRecord(cursor.value));
+            cursor.continue();
+          };
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -143,7 +182,7 @@
     const db = await open();
     const now = Date.now();
     const pageUrl = parsed ? parsed.pageUrl : stripHash(url);
-    const tx = db.transaction(['posts', 'pages', 'snapshots', 'threads'], 'readwrite');
+    const tx = db.transaction(['posts', 'search', 'pages', 'snapshots', 'threads'], 'readwrite');
 
     tx.objectStore('pages').put({
       url: pageUrl,
@@ -162,8 +201,9 @@
 
     if (parsed) {
       const postStore = tx.objectStore('posts');
+      const searchStore = tx.objectStore('search');
       for (const p of parsed.posts) {
-        postStore.put(Object.assign({}, p, {
+        const rec = Object.assign({}, p, {
           key: parsed.host + ':' + p.postId,
           host: parsed.host,
           threadKey: parsed.threadKey,
@@ -171,12 +211,20 @@
           threadTitle: parsed.threadTitle,
           page: parsed.page,
           savedAt: now,
-        }));
+        });
+        postStore.put(rec);
+        searchStore.put(searchRecord(rec));
       }
       updateThread(tx.objectStore('threads'), parsed, now);
     }
     await done(tx);
     return { pageUrl, posts: parsed ? parsed.posts.length : 0 };
+  }
+
+  /** The full posts of one page of a thread, in order. */
+  async function postsOnPage(threadKey, page) {
+    const posts = await getAll('posts', 'threadPage', [threadKey, page]);
+    return posts.sort((a, b) => (a.postNumber || 0) - (b.postNumber || 0) || (a.datetime || '').localeCompare(b.datetime || ''));
   }
 
   async function hasFiles(urls) {
@@ -213,10 +261,11 @@
   /** Delete everything saved for a thread except its bookmarks. */
   async function deleteThread(threadKey) {
     const db = await open();
-    const tx = db.transaction(['posts', 'pages', 'snapshots', 'threads', 'files'], 'readwrite');
+    const tx = db.transaction(['posts', 'search', 'pages', 'snapshots', 'threads', 'files'], 'readwrite');
     const snaps = tx.objectStore('snapshots');
     const finished = done(tx);
     await deleteByIndex(tx, 'posts', threadKey);
+    await deleteByIndex(tx, 'search', threadKey);
     await deleteByIndex(tx, 'pages', threadKey, (url) => snaps.delete(url));
     await deleteByIndex(tx, 'files', threadKey);
     tx.objectStore('threads').delete(threadKey);
@@ -246,7 +295,7 @@
   async function importData(data) {
     if (!data || data.format !== 'thread-keeper') throw new Error('Not a Thread Keeper export file');
     const db = await open();
-    const tx = db.transaction(['bookmarks', 'threads', 'posts'], 'readwrite');
+    const tx = db.transaction(['bookmarks', 'threads', 'posts', 'search'], 'readwrite');
     const result = { bookmarks: 0, threads: 0, posts: 0 };
     const bms = tx.objectStore('bookmarks');
     for (const b of data.bookmarks || []) {
@@ -272,9 +321,14 @@
       result.threads++;
     }
     const posts = tx.objectStore('posts');
+    const search = tx.objectStore('search');
     for (const p of data.posts || []) {
       const r = posts.getKey(p.key);
-      r.onsuccess = () => { if (r.result === undefined) posts.put(p); };
+      r.onsuccess = () => {
+        if (r.result !== undefined) return;
+        posts.put(p);
+        search.put(searchRecord(p));
+      };
       result.posts++;
     }
     await done(tx);
@@ -293,28 +347,37 @@
     }
   }
 
-  /** Everything, images and attachments included, as one ZIP file (Blob). */
+  /** Everything, images and attachments included, as one ZIP file (Blob).
+      Posts go in one file per thread, and page copies and files are read one at a time as the
+      ZIP is written, so a big library is never all in memory at once. */
   async function exportArchive(onProgress) {
-    const data = await exportData(true);
+    const data = await exportData(false);
     data.archive = true;
     data.pages = await getAll('pages');
+    data.postFiles = [];
     data.snapshots = [];
     data.files = [];
     const entries = [];
-    let n = 0;
-    await eachRecord('snapshots', async (s) => {
-      const file = 'pages/' + (++n) + '.html';
-      data.snapshots.push({ url: s.url, file });
-      entries.push({ name: file, data: s.html, compress: true });
+    data.threads.forEach((t, i) => {
+      const file = 'posts/' + (i + 1) + '.json';
+      data.postFiles.push({ threadKey: t.threadKey, file });
+      entries.push({ name: file, data: async () => JSON.stringify(await getAll('posts', 'threadKey', t.threadKey)), compress: true });
     });
-    n = 0;
+    const db = await open();
+    const snapKeys = await reqP(db.transaction('snapshots').objectStore('snapshots').getAllKeys());
+    snapKeys.forEach((url, i) => {
+      const file = 'pages/' + (i + 1) + '.html';
+      data.snapshots.push({ url, file });
+      entries.push({ name: file, data: async () => (await get('snapshots', url)).html, compress: true });
+    });
+    let n = 0;
     await eachRecord('files', async (f) => {
       const ext = (f.type.split('/')[1] || 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'bin';
       const file = 'files/' + (++n) + '.' + ext;
       const meta = Object.assign({}, f, { file });
       delete meta.blob;
       data.files.push(meta);
-      entries.push({ name: file, data: f.blob });
+      entries.push({ name: file, data: async () => (await get('files', f.url)).blob });
     });
     entries.unshift({ name: 'thread-keeper.json', data: JSON.stringify(data), compress: true });
     return root.TKZip.create(entries, onProgress);
@@ -329,7 +392,13 @@
     if (data.format !== 'thread-keeper' || !data.archive) throw new Error('Not a Thread Keeper backup');
 
     // Bookmarks merge the same way as a plain import; posts are only added where missing.
-    const result = await importData({ format: 'thread-keeper', bookmarks: data.bookmarks, posts: data.posts, threads: [] });
+    const result = await importData({ format: 'thread-keeper', bookmarks: data.bookmarks, posts: data.posts || [], threads: [] });
+    for (const pf of data.postFiles || []) {
+      const entry = zip.get(pf.file);
+      if (!entry) continue;
+      const r = await importData({ format: 'thread-keeper', bookmarks: [], threads: [], posts: JSON.parse(await entry.text()) });
+      result.posts += r.posts;
+    }
 
     const db = await open();
     {
@@ -378,7 +447,7 @@
   }
 
   root.TKDB = {
-    open, get, getAll, put, remove, counts, savePage, unchangedPage, touchPage, hasFiles, getFiles,
+    open, get, getAll, put, remove, counts, savePage, unchangedPage, touchPage, postsOnPage, hasFiles, getFiles, searchRecord,
     deleteThread, clearAll, exportData, importData, exportArchive, importArchive, stripHash,
   };
 })(typeof self !== 'undefined' ? self : this);
