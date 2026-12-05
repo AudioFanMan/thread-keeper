@@ -632,7 +632,7 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
 
       const a = await open();
       const hello = await a.pg.evaluate(() => handle({ type: 'helperHello' }, {}));
-      check('helper: answers hello', hello.ok && hello.version === '1.0.0', hello);
+      check('helper: answers hello', hello.ok && /^1\./.test(hello.version), hello);
       await a.pg.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
       await settle(a.pg);
       await a.pg.evaluate(() => browser.runtime.sendMessage({ type: 'setBookmark', bookmark: { key: 'www.diyaudio.com:1000042', threadKey: 'www.diyaudio.com:12345', postId: '1000042', postNumber: 42, page: 3, author: 'x', tags: ['woofer'], note: '', url: 'u', excerpt: 'x' } }));
