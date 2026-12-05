@@ -9,7 +9,7 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "thread-keeper@local",
+      "id": "thread-keeper@audiofanman",
       "strict_min_version": "115.0",
       "data_collection_permissions": {
         "required": [

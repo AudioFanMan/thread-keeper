@@ -45,8 +45,32 @@ jobs:
         run: |
           V=${{ steps.v.outputs.version }}
           sh helper/build.sh
-          git archive --format=zip -o "dist/thread-keeper-$V.xpi" HEAD manifest.json icons src popup library README.md
+          git archive --format=zip -o "dist/thread-keeper-$V.xpi" HEAD manifest.json icons src popup library README.md LICENSE
           ls -l dist
+
+      # Signing by Mozilla (unlisted: for sharing from here, not on addons.mozilla.org). Runs once the
+      # AMO_JWT_ISSUER and AMO_JWT_SECRET secrets are set in the repository; until then releases are unsigned.
+      - name: Sign with Mozilla
+        if: steps.v.outputs.exists != 'true'
+        id: sign
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          V=${{ steps.v.outputs.version }}
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "No Mozilla API keys set: publishing an unsigned release."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p build signed
+          unzip -q "dist/thread-keeper-$V.xpi" -d build
+          npx --yes web-ext@8 sign --source-dir build --artifacts-dir signed --channel unlisted \
+            --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --approval-timeout 1800000
+          SIGNED_XPI=$(ls signed/*.xpi | head -1)
+          [ -n "$SIGNED_XPI" ] || { echo "Mozilla did not return a signed file"; exit 1; }
+          cp "$SIGNED_XPI" "dist/thread-keeper-$V.xpi"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Release notes from CHANGELOG.md
         if: steps.v.outputs.exists != 'true'
@@ -60,6 +84,20 @@ jobs:
           ' CHANGELOG.md > notes.md
           TITLE=$(grep -m1 "^## $V" CHANGELOG.md | sed -e "s/^## $V:* *//")
           echo "title=Thread Keeper $V${TITLE:+: $TITLE}" >> "$GITHUB_OUTPUT"
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+          cat >> notes.md <<'NOTES'
+
+          ## Install
+          This version is signed by Mozilla, so it installs permanently in regular Firefox.
+          1. **Export your library first** if you used a test version (Settings → Export everything with images).
+          2. Click `thread-keeper-*.xpi` below. Firefox asks whether to add Thread Keeper: click **Add**.
+          3. Import your export (Settings → Import).
+
+          Later versions: download the new `.xpi` from this page and open it the same way; your library is kept.
+
+          The Thread Keeper Helper (optional, for keeping your library in any folder): download the zip for your computer below and run the installer inside. See Settings → Data folder in the library for details.
+          NOTES
+          else
           cat >> notes.md <<'NOTES'
 
           ## Install
@@ -69,6 +107,7 @@ jobs:
 
           The Thread Keeper Helper (optional, for keeping your library in any folder): download the zip for your computer below and run the installer inside. See Settings → Data folder in the library for details.
           NOTES
+          fi
           cat notes.md
 
       - name: Publish the release

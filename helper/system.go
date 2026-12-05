@@ -126,7 +126,7 @@ func install() error {
 		Description:       "Thread Keeper Helper: keeps the Thread Keeper library in a folder you choose",
 		Path:              exe,
 		Type:              "stdio",
-		AllowedExtensions: []string{addonID},
+		AllowedExtensions: addonIDs,
 	}
 	data, _ := json.MarshalIndent(m, "", "  ")
 	if err := os.MkdirAll(filepath.Dir(mpath), 0o755); err != nil {

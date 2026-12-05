@@ -21,13 +21,15 @@ import (
 )
 
 const (
-	version   = "1.0.0"
+	version   = "1.1.0"
 	hostName  = "thread_keeper_helper"
-	addonID   = "thread-keeper@local"
 	maxRead   = 700 * 1024        // Firefox accepts at most 1 MB per message from a program
 	maxInput  = 256 * 1024 * 1024 // refuse absurd messages
 	defFolder = "ThreadKeeper"
 )
+
+// The add-ons allowed to use the helper: the signed add-on, and test versions from before it had its own ID.
+var addonIDs = []string{"thread-keeper@audiofanman", "thread-keeper@local"}
 
 type request struct {
 	ID     int64   `json:"id"`

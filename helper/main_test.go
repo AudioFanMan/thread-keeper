@@ -181,7 +181,7 @@ func TestInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	json.Unmarshal(data, &m)
-	if m.Name != hostName || m.Type != "stdio" || m.Path != exe || len(m.AllowedExtensions) != 1 || m.AllowedExtensions[0] != addonID {
+	if m.Name != hostName || m.Type != "stdio" || m.Path != exe || len(m.AllowedExtensions) != 2 || m.AllowedExtensions[0] != "thread-keeper@audiofanman" {
 		t.Fatalf("manifest: %+v", m)
 	}
 	if err := uninstall(); err != nil {

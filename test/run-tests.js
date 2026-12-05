@@ -591,7 +591,7 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
       const folder = path.join(work, 'My Library');
       // One helper process per browser context, as Firefox starts one per connection
       const bridge = async (ctx) => {
-        const proc = spawn(exe, ['manifest.json', 'thread-keeper@local'], { stdio: ['pipe', 'pipe', 'inherit'] });
+        const proc = spawn(exe, ['manifest.json', 'thread-keeper@audiofanman'], { stdio: ['pipe', 'pipe', 'inherit'] });
         const waiting = new Map();
         let buf = Buffer.alloc(0);
         proc.stdout.on('data', (d) => {
