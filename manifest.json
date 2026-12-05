@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Thread Keeper",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Saves forum threads as you read them, for offline reading, full-text search, bookmarks and per-thread tables of contents. Built for diyAudio; works on XenForo forums.",
   "icons": {
     "48": "icons/icon.svg",
@@ -30,6 +30,7 @@
       "src/db.js",
       "src/format.js",
       "src/folder.js",
+      "src/parse.js",
       "src/background.js"
     ]
   },

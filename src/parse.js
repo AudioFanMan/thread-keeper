@@ -189,5 +189,20 @@
     };
   }
 
-  root.TKParse = { parse, parseThreadUrl, plainText };
+  /** Every image and attachment address in some posts (what Thread Keeper downloads), with attachment names. */
+  function fileUrls(posts) {
+    const urls = [];
+    const names = new Map();
+    for (const p of posts) {
+      for (const url of p.images || []) urls.push(url);
+      for (const a of p.attachments || []) {
+        urls.push(a.url);
+        names.set(a.url, a.name);
+        if (a.thumb) urls.push(a.thumb);
+      }
+    }
+    return { urls: Array.from(new Set(urls)).filter((u) => /^https?:/.test(u)), names };
+  }
+
+  root.TKParse = { parse, parseThreadUrl, plainText, fileUrls };
 })(typeof self !== 'undefined' ? self : this);

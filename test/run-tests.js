@@ -426,6 +426,73 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   await pop.waitForTimeout(400);
   if (SHOTS) await pop.screenshot({ path: path.join(SHOTS, '8-popup-on.png') });
 
+  /* ---- 6a. File progress, failures, and getting missing files without revisiting ---- */
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: SHOTS ? 2 : 1 });
+    await ctx.addInitScript({ path: path.join(__dirname, 'mock-browser.js') });
+    let loggedIn = false;
+    let slow = 0;
+    await ctx.route('**/*', async (route) => {
+      const u = route.request().url();
+      if (u.includes('/community/attachments/') && !loggedIn) {
+        // What the forum does for a logged-out visitor: a login page instead of the file
+        return route.fulfill({ status: 200, contentType: 'text/html', body: '<html>Log in</html>' });
+      }
+      if (slow && /\.png$/.test(new URL(u).pathname)) await new Promise((r) => setTimeout(r, slow));
+      return context._tkRoute(route);
+    });
+    const fp = await ctx.newPage();
+    fp.on('pageerror', (e) => check('no file-progress errors', false, e.message));
+    await fp.goto(THREAD + 'page-3');
+    for (const f of ['src/zip.js', 'src/db.js', 'src/format.js', 'src/folder.js', 'src/background.js', 'src/parse.js', 'src/content.js']) await fp.addScriptTag({ url: ORIGIN + '/__ext/' + f });
+    await fp.addStyleTag({ url: ORIGIN + '/__ext/src/content.css' });
+    slow = 2500;
+    await fp.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
+    await fp.waitForSelector('.tk-toast-files[data-state="busy"]');
+    check('page note: says files are still saving', /file(s)? still saving/.test(await fp.textContent('.tk-toast-files')), await fp.textContent('.tk-toast-files'));
+    if (SHOTS) await fp.screenshot({ path: path.join(SHOTS, '1b-page-files-saving.png'), clip: { x: 600, y: 760, width: 600, height: 140 } });
+    await fp.waitForTimeout(5000);
+    check('page note: stays up while files save', await fp.isVisible('.tk-toast'));
+    await fp.waitForSelector('.tk-toast-files[data-state="failed"]', { timeout: 20000 });
+    const failedText = await fp.textContent('.tk-toast-files');
+    check('page note: says which files failed and why', /1 file couldn't be saved \(you need to be logged in to the forum\)/.test(failedText), failedText);
+    if (SHOTS) await fp.screenshot({ path: path.join(SHOTS, '1c-page-files-failed.png'), clip: { x: 600, y: 740, width: 600, height: 160 } });
+    const st = await fp.evaluate(() => handle({ type: 'stats' }, {}));
+    check('stats: counts the failure', st.failed === 1 && st.downloading === 0, st);
+
+    // Library: get the missing file without visiting the page again (now logged in)
+    slow = 0;
+    loggedIn = true;
+    // The library's messages go to the background running in the forum page, as in Firefox
+    await ctx.exposeFunction('__tkBg', (m) => fp.evaluate((msg) => handle(msg, {}), m));
+    const lp = await ctx.newPage();
+    lp.on('pageerror', (e) => check('no library errors (missing files)', false, e.message));
+    await lp.goto(LIB + '#threads');
+    await lp.evaluate(() => browser.runtime.onMessage.addListener((m) => window.__tkBg(m)));
+    const before = await fp.evaluate(() => handle({ type: 'missingFiles', threadKey: 'www.diyaudio.com:12345', fetch: false }, {}));
+    check('missing files: finds the one that failed', before.missing === 1, before);
+    await lp.waitForSelector('.thread-card .missing-btn');
+    await lp.click('.thread-card .missing-btn');
+    await lp.waitForFunction(() => /Done: the missing file was saved/.test(document.querySelector('.thread-card .missing-msg').textContent), null, { timeout: 20000 });
+    check('missing files: fetched from the library, no revisit', true);
+    if (SHOTS) await lp.screenshot({ path: path.join(SHOTS, '3b-library-missing.png'), clip: { x: 0, y: 180, width: 1200, height: 260 } });
+    await lp.click('.thread-card .missing-btn');
+    await lp.waitForFunction(() => /Nothing missing/.test(document.querySelector('.thread-card .missing-msg').textContent));
+    check('missing files: nothing left', true);
+
+    // Toolbar menu: live, plain wording
+    const pp = await ctx.newPage();
+    await pp.setViewportSize({ width: 310, height: 420 });
+    await pp.goto(ORIGIN + '/__ext/test/popup-harness.html');
+    await pp.waitForFunction(() => /All images and files saved/.test(document.getElementById('files').textContent));
+    check('popup: says all files are saved', true);
+    await pp.evaluate(() => { queue.push({ url: 'https://www.diyaudio.com/x.png', threadKey: 'k', nameHint: '', maxBytes: 1 }); queued.add('https://www.diyaudio.com/x.png'); });
+    await pp.waitForFunction(() => /1 file still saving/.test(document.getElementById('files').textContent));
+    check('popup: count updates while open', true);
+    if (SHOTS) await pp.screenshot({ path: path.join(SHOTS, '8b-popup-files.png') });
+    await ctx.close();
+  }
+
   /* ---- 6b. Data folder, Downloads mode (fresh profile) ---- */
   {
     const ctx3 = await browser.newContext();

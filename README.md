@@ -66,6 +66,14 @@ ThreadKeeper/
     files/…                 images and attachments
 ```
 
+## Images and attachments
+
+Thread Keeper downloads each page's images and attachments (PDFs, zips, any file type) in the background, two at a time, so you can move on to the next page straight away.
+
+- The note on the page stays up while that page's files are saving ("2 files still saving…"), then says **✓ all files saved**, or which files couldn't be saved and why (too big for the size limit, not logged in to the forum, removed from the forum).
+- The **★ Thread Keeper** toolbar menu shows a live count for everything still saving. Before you quit Firefox, wait until it says all saved; files still waiting when Firefox closes aren't saved.
+- **Get missing images & files** (library → Threads, for one thread or all of them) downloads anything that's missing straight from your saved posts, without visiting the pages again. Use it after closing Firefox too early, or after logging in.
+
 ## Notes
 
 - Revisiting a page you've already saved doesn't save it again unless its posts have changed (an edit, a new post on the last page). The save note says "already saved, no changes since …". Likes and reaction counts don't count as changes. To force a fresh copy, use **Save just this page** in the toolbar menu.

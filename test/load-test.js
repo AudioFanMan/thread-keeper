@@ -120,6 +120,11 @@ const mb = (b) => (b / 1024 / 1024).toFixed(1) + ' MB';
     const st = await page.evaluate(() => handle({ type: 'folderStatus' }, {}));
     console.log(`Data folder (helper): ${files.toLocaleString()} files, ${mb(bytes)}, all written ${ms(Date.now() - t1)} after the final page${st.lastError ? ', last error: ' + st.lastError : ''}`);
   }
+  {
+    const t2 = Date.now();
+    const m = await page.evaluate(() => handle({ type: 'missingFiles', fetch: false }, {}));
+    console.log(`Checking all ${PAGES} pages for missing images and files: ${ms(Date.now() - t2)} (${m.missing} missing)`);
+  }
   console.log(`Library: ${counts.posts.toLocaleString()} posts, ${counts.pages} pages, ${counts.files} files, about ${mb(est.usage)} on disk`);
 
   /* 3. Revisiting an unchanged page (content script path, with the change check) */

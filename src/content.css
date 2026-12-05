@@ -109,3 +109,7 @@
 }
 .tk-actions .tk-save { background: #2f5d8a; border-color: #2f5d8a; color: #fff; }
 .tk-actions .tk-remove { color: #a12a2a; }
+.tk-toast { max-width: 460px; }
+.tk-toast-files[data-state="busy"] { color: #ffd66b; }
+.tk-toast-files[data-state="done"] { color: #9be59b; }
+.tk-toast-files[data-state="failed"] { color: #ffb4a8; }

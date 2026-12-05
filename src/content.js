@@ -68,6 +68,7 @@
     const parsed = TKParse.parse(document, location.href);
     const pageUrl = parsed ? parsed.pageUrl : location.href.split('#')[0];
     const fingerprint = await fingerprintOf(parsed);
+    const fileUrls = parsed && settings.saveFiles ? TKParse.fileUrls(parsed.posts).urls : [];
     const where = parsed ? `Page ${parsed.page}${parsed.lastPage > 1 ? ' of ' + parsed.lastPage : ''}` : 'This page';
 
     let check = { unchanged: false };
@@ -75,7 +76,7 @@
 
     if (check.unchanged) {
       status = { saved: true, unchanged: true, savedAt: check.savedAt };
-      toast(`${where} already saved, no changes since ${fmtDay(check.savedAt)}`, parsed);
+      toast(`${where} already saved, no changes since ${fmtDay(check.savedAt)}`, parsed, fileUrls);
     } else {
       const result = await api.runtime.sendMessage({
         type: 'savePage',
@@ -87,7 +88,7 @@
         snapshot: settings.snapshots ? snapshot() : null,
       });
       status = { saved: true, unchanged: false, posts: result.posts };
-      toast(parsed ? `Saved page ${parsed.page}${parsed.lastPage > 1 ? ' of ' + parsed.lastPage : ''} · ${result.posts} posts` : 'Page saved', parsed);
+      toast(parsed ? `Saved page ${parsed.page}${parsed.lastPage > 1 ? ' of ' + parsed.lastPage : ''} · ${result.posts} posts` : 'Page saved', parsed, fileUrls);
     }
     if (parsed) {
       Object.assign(status, { posts: parsed.posts.length, thread: parsed.threadTitle, page: parsed.page, lastPage: parsed.lastPage });
@@ -108,11 +109,22 @@
     api.runtime.sendMessage({ type: 'openLibrary', hash: hash || '' });
   }
 
-  function toast(text, parsed) {
+  let toastTimer = null;
+  let filesTimer = null;
+  let filesBusy = null; // this page's file addresses while some are still saving
+
+  function toast(text, parsed, fileUrls) {
+    // A later note (e.g. "Bookmark saved") keeps showing the file progress
+    if (fileUrls === undefined && filesBusy) fileUrls = filesBusy;
     document.querySelectorAll('.tk-toast').forEach((n) => n.remove());
+    clearTimeout(toastTimer);
+    clearInterval(filesTimer);
     const el = document.createElement('div');
     el.className = 'tk-toast';
     el.append('★ Thread Keeper: ' + text + ' ');
+    const files = document.createElement('span');
+    files.className = 'tk-toast-files';
+    el.append(files);
     const link = document.createElement('button');
     link.type = 'button';
     link.className = 'tk-toast-link';
@@ -120,17 +132,55 @@
     link.addEventListener('click', () => openLibrary(parsed ? 'threads' : 'pages'));
     el.append(link);
     document.body.appendChild(el);
-    // Stays while the pointer is over it, so the link can be clicked.
-    let hideTimer;
+
+    // Stays while this page's images and attachments are saving, and while the pointer is over it.
+    let hovering = false;
+    let busy = false;
     const hideSoon = () => {
-      hideTimer = setTimeout(() => {
+      clearTimeout(toastTimer);
+      if (hovering || busy) return;
+      toastTimer = setTimeout(() => {
         el.classList.add('tk-toast--hide');
         setTimeout(() => el.remove(), 700);
       }, 4000);
     };
-    el.addEventListener('mouseenter', () => { clearTimeout(hideTimer); el.classList.remove('tk-toast--hide'); });
-    el.addEventListener('mouseleave', hideSoon);
-    hideSoon();
+    el.addEventListener('mouseenter', () => { hovering = true; clearTimeout(toastTimer); el.classList.remove('tk-toast--hide'); });
+    el.addEventListener('mouseleave', () => { hovering = false; hideSoon(); });
+
+    if (fileUrls && fileUrls.length) {
+      const check = async () => {
+        let p;
+        try {
+          p = await api.runtime.sendMessage({ type: 'filesProgress', urls: fileUrls });
+        } catch (e) {
+          return;
+        }
+        if (!p) return;
+        if (p.pending) {
+          busy = true;
+          filesBusy = fileUrls;
+          files.textContent = `· ${p.pending} file${p.pending > 1 ? 's' : ''} still saving… `;
+          files.dataset.state = 'busy';
+          return;
+        }
+        clearInterval(filesTimer);
+        busy = false;
+        filesBusy = null;
+        if (p.failed) {
+          files.textContent = `· ${p.failed} file${p.failed > 1 ? 's' : ''} couldn't be saved (${p.reasons.join('; ')}) `;
+          files.dataset.state = 'failed';
+        } else {
+          files.textContent = '· ✓ all files saved ';
+          files.dataset.state = 'done';
+        }
+        hideSoon();
+      };
+      busy = true;
+      check();
+      filesTimer = setInterval(check, 1000);
+    } else {
+      hideSoon();
+    }
   }
 
   /* ---------- library button (always visible on saved thread pages) ---------- */

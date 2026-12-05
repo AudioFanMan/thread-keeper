@@ -61,27 +61,66 @@ let running = 0;
 const MAX_PARALLEL = 2;
 const PAUSE_MS = 250;
 
+// Files that couldn't be saved this session, with the reason (too big, not logged in…)
+const failed = new Map();
+
+/** Queue the images and attachments of some posts that aren't saved yet. Returns how many were queued. */
+async function enqueuePostFiles(posts, threadKey, settings) {
+  const { urls: all, names } = TKParse.fileUrls(posts);
+  const urls = all.filter((u) => !queued.has(u));
+  if (!urls.length) return 0;
+  const have = await TKDB.hasFiles(urls);
+  let n = 0;
+  for (const url of urls) {
+    if (have.has(url) || queued.has(url)) continue;
+    queued.add(url);
+    queue.push({ url, threadKey, nameHint: names.get(url) || '', maxBytes: settings.maxFileMB * 1024 * 1024 });
+    n++;
+  }
+  pump();
+  return n;
+}
+
 function enqueueFiles(parsed, settings) {
-  const items = [];
-  const nameHints = new Map(); // attachment address → its file name, for the data folder
-  for (const p of parsed.posts) {
-    for (const url of p.images) items.push(url);
-    for (const a of p.attachments) {
-      items.push(a.url);
-      nameHints.set(a.url, a.name);
-      if (a.thumb) items.push(a.thumb);
+  return enqueuePostFiles(parsed.posts, parsed.threadKey, settings);
+}
+
+/** For one page: how many of its files are still waiting, and which couldn't be saved. */
+function filesProgress(urls) {
+  let pending = 0;
+  const problems = [];
+  for (const u of urls) {
+    if (queued.has(u)) pending++;
+    else if (failed.has(u)) problems.push(failed.get(u));
+  }
+  return { pending, failed: problems.length, reasons: Array.from(new Set(problems)) };
+}
+
+/**
+ * Images and attachments of saved posts that aren't saved yet, without visiting the pages again.
+ * With fetch = true they are queued for download. threadKey limits it to one thread.
+ */
+async function missingFiles(threadKey, fetch) {
+  const settings = await getSettings();
+  const threads = threadKey ? [await TKDB.get('threads', threadKey)].filter(Boolean) : await TKDB.getAll('threads');
+  let missing = 0, queuedNow = 0, failedBefore = 0;
+  const reasons = new Set();
+  for (const t of threads) {
+    for (const page of t.pages || []) {
+      const posts = await TKDB.postsOnPage(t.threadKey, page);
+      const { urls } = TKParse.fileUrls(posts);
+      if (!urls.length) continue;
+      const have = await TKDB.hasFiles(urls);
+      const lacking = urls.filter((u) => !have.has(u));
+      missing += lacking.length;
+      for (const u of lacking) if (failed.has(u)) { failedBefore++; reasons.add(failed.get(u)); }
+      if (fetch && lacking.length) {
+        lacking.forEach((u) => failed.delete(u)); // try them again
+        queuedNow += await enqueuePostFiles(posts, t.threadKey, settings);
+      }
     }
   }
-  const urls = Array.from(new Set(items)).filter((u) => /^https?:/.test(u) && !queued.has(u));
-  if (!urls.length) return;
-  TKDB.hasFiles(urls).then((have) => {
-    for (const url of urls) {
-      if (have.has(url) || queued.has(url)) continue;
-      queued.add(url);
-      queue.push({ url, threadKey: parsed.threadKey, nameHint: nameHints.get(url) || '', maxBytes: settings.maxFileMB * 1024 * 1024 });
-    }
-    pump();
-  });
+  return { missing, queued: queuedNow, failedBefore, reasons: Array.from(reasons), downloading: queue.length + running, saveFiles: settings.saveFiles };
 }
 
 function pump() {
@@ -89,7 +128,11 @@ function pump() {
     const job = queue.shift();
     running++;
     download(job)
-      .catch((e) => console.warn('Thread Keeper: could not save', job.url, e.message))
+      .then(() => failed.delete(job.url))
+      .catch((e) => {
+        failed.set(job.url, e.message);
+        console.warn('Thread Keeper: could not save', job.url, e.message);
+      })
       .finally(() => {
         queued.delete(job.url);
         running--;
@@ -100,14 +143,17 @@ function pump() {
 
 async function download({ url, threadKey, nameHint, maxBytes }) {
   const res = await fetch(url, { credentials: 'include' });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
+  if (res.status === 403 || res.status === 401) throw new Error('you need to be logged in to the forum');
+  if (res.status === 404 || res.status === 410) throw new Error('it was removed from the forum');
+  if (!res.ok) throw new Error('the forum answered with error ' + res.status);
   const type = (res.headers.get('content-type') || '').split(';')[0].trim();
   // A login page or error page instead of the file: don't keep it.
-  if (type === 'text/html') throw new Error('got a web page, not a file');
+  if (type === 'text/html') throw new Error('you need to be logged in to the forum');
   const declared = parseInt(res.headers.get('content-length') || '0', 10);
-  if (declared > maxBytes) throw new Error('larger than the size limit');
+  const tooBig = 'it is larger than the size limit in Settings';
+  if (declared > maxBytes) throw new Error(tooBig);
   const blob = await res.blob();
-  if (blob.size > maxBytes) throw new Error('larger than the size limit');
+  if (blob.size > maxBytes) throw new Error(tooBig);
   let name = '';
   const cd = res.headers.get('content-disposition') || '';
   const m = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
@@ -130,7 +176,7 @@ async function handle(msg, sender) {
       // Only real saves (new or changed pages) reach here, so only those are written to the folder.
       if (msg.parsed) TKFolder.pageSaved(settings, msg.parsed.threadKey, msg.parsed.page, msg.snapshot);
       else TKFolder.otherPageSaved(settings, msg.url, msg.snapshot);
-      if (msg.parsed && settings.saveFiles) enqueueFiles(msg.parsed, settings);
+      if (msg.parsed && settings.saveFiles) await enqueueFiles(msg.parsed, settings);
       if (sender && sender.tab) paintBadge(sender.tab.id, true, msg.parsed ? String(result.posts) : '✓');
       return result;
     }
@@ -142,7 +188,7 @@ async function handle(msg, sender) {
       if (!rec) return { unchanged: false };
       await TKDB.touchPage(msg.pageUrl, msg.parsed);
       // Retry any images that failed to download last time (already-saved ones are skipped).
-      if (msg.parsed && settings.saveFiles) enqueueFiles(msg.parsed, settings);
+      if (msg.parsed && settings.saveFiles) await enqueueFiles(msg.parsed, settings);
       if (sender && sender.tab) paintBadge(sender.tab.id, true, msg.parsed ? String(msg.parsed.posts.length) : '✓');
       return { unchanged: true, savedAt: rec.savedAt };
     }
@@ -220,7 +266,13 @@ async function handle(msg, sender) {
       return true;
 
     case 'stats':
-      return Object.assign(await TKDB.counts(), { downloading: queue.length + running });
+      return Object.assign(await TKDB.counts(), { downloading: queue.length + running, failed: failed.size });
+
+    case 'filesProgress': // a page asks how its own images and attachments are doing
+      return filesProgress(msg.urls || []);
+
+    case 'missingFiles':
+      return missingFiles(msg.threadKey || null, !!msg.fetch);
 
     default:
       return undefined;

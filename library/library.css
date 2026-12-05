@@ -150,3 +150,5 @@ dialog small { font-weight: 400; color: var(--muted); }
 .ask-parts li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 6px; }
 .ask-parts .name { font-weight: 600; flex: 1; min-width: 200px; word-break: break-all; }
 .ask-steps { max-width: 760px; }
+.missing { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.missing-msg { font-size: 13px; }

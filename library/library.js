@@ -331,10 +331,48 @@ function showMoreResults() {
 
 /* ---------- threads ---------- */
 
+/**
+ * "Get missing images & files": downloads images and attachments of saved posts that aren't saved yet
+ * (still queued when Firefox closed, or failed), straight from the saved posts, without revisiting pages.
+ */
+function missingButton(threadKey) {
+  const msg = el('span', { class: 'muted missing-msg', role: 'status' });
+  const btn = el('button', {
+    type: 'button',
+    class: 'missing-btn',
+    onclick: async () => {
+      btn.disabled = true;
+      msg.textContent = 'Checking…';
+      try {
+        const r = await browser.runtime.sendMessage({ type: 'missingFiles', threadKey, fetch: true });
+        if (!r.saveFiles) { msg.textContent = 'Saving images and files is switched off in Settings.'; return; }
+        if (!r.missing) { msg.textContent = '✓ Nothing missing: all images and files are saved.'; return; }
+        // Wait for the downloads, then check again
+        for (;;) {
+          const s = await browser.runtime.sendMessage({ type: 'stats' });
+          if (!s.downloading) break;
+          msg.textContent = `Getting ${r.missing} missing file${r.missing > 1 ? 's' : ''}… ${s.downloading} still to go (you can leave this page).`;
+          await new Promise((res) => setTimeout(res, 1000));
+        }
+        const after = await browser.runtime.sendMessage({ type: 'missingFiles', threadKey, fetch: false });
+        msg.textContent = after.missing
+          ? `Saved ${r.missing - after.missing} of ${r.missing}. ${after.missing} couldn't be saved${after.reasons.length ? ' because ' + after.reasons.join('; ') : ''}.`
+          : (r.missing > 1 ? `✓ Done: all ${r.missing} missing files saved.` : '✓ Done: the missing file was saved.');
+      } catch (e) {
+        msg.textContent = 'Something went wrong: ' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    },
+  }, threadKey ? 'Get missing images & files' : 'Get missing images & files for all threads');
+  return el('span', { class: 'missing' }, btn, msg);
+}
+
 async function renderThreads() {
   await loadPosts();
   const box = $('#thread-list');
   box.textContent = '';
+  if (state.threads.size) box.append(el('div', { class: 'toolbar' }, missingButton(null)));
   const threads = Array.from(state.threads.values()).sort((a, b) => (b.lastVisited || 0) - (a.lastVisited || 0));
   if (!threads.length) {
     box.append(el('div', { class: 'empty' }, 'No threads saved yet. Visit a thread on one of your sites (see Settings) and it appears here.'));
@@ -372,6 +410,7 @@ async function renderThreads() {
       el('button', { type: 'button', onclick: () => { state.pendingThread = t.threadKey; location.hash = '#search'; } }, 'Search this thread'),
       el('a', { href: '#contents/' + encodeURIComponent(t.threadKey) }, el('button', { type: 'button' }, 'Contents')),
       have.size ? el('a', { href: '#ask/' + encodeURIComponent(t.threadKey) }, el('button', { type: 'button' }, 'Ask an AI')) : null,
+      have.size ? missingButton(t.threadKey) : null,
       el('a', { href: t.url, target: '_blank', rel: 'noopener' }, el('button', { type: 'button' }, 'Open on forum ↗')),
       el('button', {
         type: 'button',

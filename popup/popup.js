@@ -43,8 +43,26 @@ function showStatus(st) {
 
 async function refreshStats() {
   const s = await browser.runtime.sendMessage({ type: 'stats' });
-  $('stats').textContent = `Library: ${s.threads} threads · ${s.pages} pages · ${s.posts} posts · ${s.bookmarks} bookmarks · ${s.files} files`
-    + (s.downloading ? ` · downloading ${s.downloading}…` : '');
+  $('stats').textContent = `Library: ${s.threads} threads · ${s.pages} pages · ${s.posts} posts · ${s.bookmarks} bookmarks · ${s.files} files`;
+  const box = $('files');
+  box.textContent = '';
+  const line = (strong, small) => {
+    box.append(document.createTextNode(strong));
+    if (small) { const el = document.createElement('small'); el.textContent = small; box.append(el); }
+  };
+  if (s.downloading) {
+    box.className = 'files busy';
+    line(`⏳ ${s.downloading > 1 ? s.downloading + ' images and files' : '1 file'} still saving…`,
+      'You can keep reading: they carry on in the background. Before you quit Firefox, wait until this says all saved.');
+  } else if (s.failed) {
+    box.className = 'files failed';
+    line(`✓ Done, but ${s.failed} file${s.failed > 1 ? 's' : ''} couldn't be saved.`,
+      'Library → Threads → “Get missing images & files” tries them again and says why.');
+  } else if (s.files) {
+    box.className = 'files done';
+    line('✓ All images and files saved');
+  }
+  box.hidden = !box.textContent;
 }
 
 async function init() {
@@ -84,6 +102,8 @@ async function init() {
   });
 
   refreshStats();
+  // Keep the count live while the menu is open
+  setInterval(refreshStats, 1000);
 }
 
 init();

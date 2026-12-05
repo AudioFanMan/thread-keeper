@@ -21,3 +21,8 @@ button:disabled { opacity: .5; cursor: default; }
 button.primary { background: #2f5d8a; color: #fff; border-color: #2f5d8a; }
 .sites { margin: 8px 0 0; color: #666; font-size: 12px; }
 .stats { color: #666; font-size: 12px; margin: 4px 0 0; }
+.files { border-radius: 6px; padding: 7px 8px; margin-bottom: 10px; font-size: 12.5px; }
+.files.busy { background: #fff6dc; color: #6b4e00; }
+.files.done { background: #e8f4ec; color: #1d5a33; }
+.files.failed { background: #fdecea; color: #8a2a1d; }
+.files small { display: block; opacity: .85; }
