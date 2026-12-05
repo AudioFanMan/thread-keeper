@@ -109,3 +109,5 @@ Lint and build with Mozilla's tool:
 npx web-ext lint --ignore-files "test/**"
 npx web-ext build --ignore-files "test/**" "helper/**" "dist/**" "*.xpi"
 ```
+
+Releases are published by GitHub Actions (`.github/workflows/release.yml`): raise the version in `manifest.json`, add a section for it at the top of `CHANGELOG.md` (its heading line becomes the release title), and push. The workflow tests and builds the helper, builds the `.xpi`, and attaches them to the new release.

@@ -1,0 +1,18 @@
+# Changes
+
+Each release's notes come from its section below. The text after the version number is the release title.
+
+## 0.2.1: see when images and files are saved
+
+- The note on each page stays up while that page's images and attachments save ("2 files still saving…"), then says **✓ all files saved**, or which files couldn't be saved and why (too big, not logged in to the forum, removed from the forum).
+- The toolbar menu shows a live count in plain words, and reminds you to wait before quitting Firefox.
+- **Get missing images & files** on the library's Threads page downloads missing images and attachments from your saved posts, without visiting the pages again.
+
+The helper is unchanged from 0.2.0; its zips are attached again for convenience.
+
+## 0.2.0: your library in a folder, and Ask an AI
+
+- Keep the library as ordinary files in your Downloads folder, or in any folder with the Thread Keeper Helper. Only new or changed pages are written.
+- Ask an AI: turn a thread, your bookmarks or a search into files for Claude, ChatGPT, Gemini or another AI.
+
+## 0.1.0: first test version

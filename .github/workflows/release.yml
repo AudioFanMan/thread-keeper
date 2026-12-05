@@ -1,0 +1,81 @@
+# Publishes a release when the version in manifest.json changes (or when run by hand from the Actions tab).
+# It builds the add-on (.xpi) and the three helper zips, and takes the title and notes from CHANGELOG.md.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [manifest.json, CHANGELOG.md, .github/workflows/release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version
+        id: v
+        run: |
+          VERSION=$(jq -r .version manifest.json)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists; nothing to do."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/setup-go@v5
+        if: steps.v.outputs.exists != 'true'
+        with:
+          go-version: '1.22'
+          cache-dependency-path: helper/go.mod
+
+      - name: Test the helper
+        if: steps.v.outputs.exists != 'true'
+        working-directory: helper
+        run: go vet ./... && go test ./...
+
+      - name: Build the add-on and the helper zips
+        if: steps.v.outputs.exists != 'true'
+        run: |
+          V=${{ steps.v.outputs.version }}
+          sh helper/build.sh
+          git archive --format=zip -o "dist/thread-keeper-$V.xpi" HEAD manifest.json icons src popup library README.md
+          ls -l dist
+
+      - name: Release notes from CHANGELOG.md
+        if: steps.v.outputs.exists != 'true'
+        id: notes
+        run: |
+          V=${{ steps.v.outputs.version }}
+          # The section for this version: its heading gives the title, the lines up to the next heading the notes
+          awk -v v="$V" '
+            $0 ~ "^## " { if (found) exit; if (index($0, "## " v) == 1) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          TITLE=$(grep -m1 "^## $V" CHANGELOG.md | sed -e "s/^## $V:* *//")
+          echo "title=Thread Keeper $V${TITLE:+: $TITLE}" >> "$GITHUB_OUTPUT"
+          cat >> notes.md <<'NOTES'
+
+          ## Install
+          1. **Export your library first** (Settings → Export everything with images): removing a temporarily installed add-on deletes its saved data.
+          2. In Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and choose the `.xpi` below.
+          3. Import your export (Settings → Import).
+
+          The Thread Keeper Helper (optional, for keeping your library in any folder): download the zip for your computer below and run the installer inside. See Settings → Data folder in the library for details.
+          NOTES
+          cat notes.md
+
+      - name: Publish the release
+        if: steps.v.outputs.exists != 'true'
+        run: |
+          V=${{ steps.v.outputs.version }}
+          gh release create "v$V" --target "$GITHUB_SHA" --title "${{ steps.notes.outputs.title }}" --notes-file notes.md \
+            "dist/thread-keeper-$V.xpi" dist/thread-keeper-helper-windows.zip dist/thread-keeper-helper-macos.zip dist/thread-keeper-helper-linux.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
