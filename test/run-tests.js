@@ -460,6 +460,15 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
     const st = await fp.evaluate(() => handle({ type: 'stats' }, {}));
     check('stats: counts the failure', st.failed === 1 && st.downloading === 0, st);
 
+    // The reader says why the attachment is missing (the reason is remembered)
+    await fp.waitForTimeout(800);
+    const rp = await ctx.newPage();
+    await rp.goto(LIB + '#reader/' + encodeURIComponent('www.diyaudio.com:12345') + '/3');
+    await rp.waitForSelector('article.post');
+    check('reader: says why an attachment is missing', (await rp.textContent('#post-1000041 .attachments')).includes('⚠ not saved: you need to be logged in to the forum'), await rp.textContent('#post-1000041 .attachments'));
+    if (SHOTS) await rp.screenshot({ path: path.join(SHOTS, '4b-reader-not-saved.png'), clip: { x: 0, y: 150, width: 1200, height: 420 } });
+    await rp.close();
+
     // Library: get the missing file without visiting the page again (now logged in)
     slow = 0;
     loggedIn = true;
@@ -479,6 +488,8 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
     await lp.click('.thread-card .missing-btn');
     await lp.waitForFunction(() => /Nothing missing/.test(document.querySelector('.thread-card .missing-msg').textContent));
     check('missing files: nothing left', true);
+    const reason = await fp.evaluate(async () => { await new Promise((r) => setTimeout(r, 800)); return ((await browser.storage.local.get('fileFailures')).fileFailures || {}); });
+    check('missing files: the reason is forgotten once saved', !Object.keys(reason).some((u) => u.includes('/attachments/')), reason);
 
     // Toolbar menu: live, plain wording
     const pp = await ctx.newPage();
@@ -523,7 +534,30 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
     check('folder: attachment saved with its real name', names.some((n) => /files\/[0-9a-f]{8}-crossover-revC\.pdf$/.test(n)), names);
     check('folder: image saved', names.some((n) => /files\/[0-9a-f]{8}-1001-crossover-revc\.png$/.test(n)), names);
     check('folder: written without asking where, replacing old copies', Object.values(files).every((f) => f.saveAs === false && f.conflictAction === 'overwrite'));
-    check('folder: removed from the downloads list', (await fp.evaluate(() => window.__tkErased)) === names.length, [await fp.evaluate(() => window.__tkErased), names.length]);
+    const writes = (await fp.evaluate(() => window.__tkDownloadLog)).length;
+    check('folder: removed from the downloads list', (await fp.evaluate(() => window.__tkErased)) === writes, [await fp.evaluate(() => window.__tkErased), writes]);
+    check('folder: page copy rewritten once when its files are in', (await fp.evaluate(() => window.__tkDownloadLog)).filter((n) => n.endsWith('/pages/page-0003.html')).length === 2);
+    // Inline thumbnails and attachment marks, with a made-up post
+    const pg = await fp.evaluate(() => {
+      const A = 'https://www.diyaudio.com/community/attachments/';
+      const post = {
+        key: 'k', postId: '9', postNumber: 9, author: 'x', url: 'u',
+        html: `<a href="${A}driver-jpg.11/"><img src="https://www.diyaudio.com/community/data/attachments/0/11-driver-thumb.jpg" class="bbImage"></a> <a href="${A}big-zip.12/">big</a>`,
+        images: ['https://www.diyaudio.com/community/data/attachments/0/11-driver-thumb.jpg'],
+        attachments: [
+          { name: 'driver.jpg', url: A + 'driver-jpg.11/', thumb: 'https://www.diyaudio.com/community/data/attachments/0/11-driver-thumb.jpg' },
+          { name: 'big.zip', url: A + 'big-zip.12/', thumb: null },
+          { name: 'later.pdf', url: A + 'later-pdf.13/', thumb: null },
+        ],
+      };
+      const t = { threadTitle: 'T', threadUrl: 'https://www.diyaudio.com/community/threads/t.1/', page: 1, lastPage: 1, pages: [1] };
+      const files = { saved: new Set([A + 'driver-jpg.11/', post.images[0]]), failed: new Map([[A + 'big-zip.12/', 'it is larger than the size limit in Settings']]) };
+      return TKFormat.pageHtml(t, [post], new Map(), files);
+    });
+    check('folder page: inline thumbnail opens the saved full-size picture', /<a href="\.\.\/files\/[0-9a-f]{8}-driver\.jpg"[^>]*><img src="\.\.\/files\//.test(pg), pg);
+    check('folder page: link to an unsaved file stays online', pg.includes('href="https://www.diyaudio.com/community/attachments/big-zip.12/"'));
+    check('folder page: says why an attachment is missing', pg.includes('⚠ not saved: it is larger than the size limit in Settings'));
+    check('folder page: attachment not saved yet is marked', pg.includes('(not saved yet: online only)'));
     const pageFile = files[D + 'pages/page-0003.html'].text;
     const imgName = names.find((n) => /\.png$/.test(n)).split('/').pop();
     check('folder page: images point at the local copy', pageFile.includes(`src="../files/${imgName}"`), pageFile.slice(0, 300));

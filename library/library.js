@@ -497,6 +497,7 @@ async function renderReader(threadKey, page, postId) {
     (p.attachments || []).forEach((a) => { urls.push(a.url); if (a.thumb) urls.push(a.thumb); });
   });
   const files = await TKDB.getFiles(Array.from(new Set(urls)));
+  const { fileFailures = {} } = await browser.storage.local.get('fileFailures');
   const fileMap = new Map();
   files.forEach((rec, url) => {
     const obj = URL.createObjectURL(rec.blob);
@@ -531,7 +532,10 @@ async function renderReader(threadKey, page, postId) {
         att.append(el('a', { href: local || a.url, target: '_blank', rel: 'noopener', download: local && !thumb ? a.name : null },
           thumb ? el('img', { src: thumb, alt: '' }) : el('span', {}, '📎'),
           el('span', {}, a.name),
-          el('span', { class: local ? 'offline' : 'muted' }, local ? 'saved' : 'online only')));
+          local ? el('span', { class: 'offline' }, 'saved')
+            : fileFailures[a.url]
+              ? el('span', { class: 'not-saved', title: 'Use “Get missing images & files” on the Threads page to try again' }, '⚠ not saved: ' + fileFailures[a.url].reason)
+              : el('span', { class: 'muted' }, 'not saved yet: online only')));
       }
       article.append(att);
     }

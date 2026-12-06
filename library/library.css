@@ -76,6 +76,7 @@ mark { background: #fde68a; color: inherit; padding: 0 1px; border-radius: 2px; 
 .attachments a { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; max-width: 140px; text-align: center; border: 1px solid var(--line); border-radius: 6px; padding: 6px; text-decoration: none; }
 .attachments img { max-width: 120px; max-height: 90px; }
 .attachments .offline { color: #2f7d4a; }
+.attachments .not-saved { color: var(--danger); }
 
 .toc-group { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; margin-bottom: 12px; }
 .toc-group h3 { margin: 0 0 6px; font-size: 16px; }

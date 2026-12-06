@@ -180,6 +180,33 @@
     };
   }
 
+  /** Which of these posts' images and attachments are saved, and why others couldn't be. */
+  async function fileState(posts) {
+    const { urls } = root.TKParse.fileUrls(posts);
+    const saved = await root.TKDB.hasFiles(urls);
+    const { fileFailures } = await browser.storage.local.get('fileFailures');
+    const failed = new Map();
+    for (const u of urls) if (!saved.has(u) && fileFailures && fileFailures[u]) failed.set(u, fileFailures[u].reason);
+    return { saved, failed };
+  }
+
+  /** The readable copy of a page, with links to the files that are saved (and marks on those that aren't). */
+  function enqueuePageHtml(settings, threadKey, page, t) {
+    const path = `${F.threadDir(threadInfo(t, page))}/pages/${F.pageName(page)}.html`;
+    enqueue(settings, path, async () => {
+      const thread = (await root.TKDB.get('threads', threadKey)) || t;
+      const posts = await root.TKDB.postsOnPage(threadKey, page);
+      return F.pageHtml(threadInfo(thread, page), posts, await bookmarkMap(threadKey), await fileState(posts));
+    }, 'text/html');
+  }
+
+  /** All of a page's images and attachments have been saved or have failed: rewrite its readable copy once. */
+  async function pageFilesSettled(settings, threadKey, page) {
+    if (!target(settings)) return;
+    const t = await root.TKDB.get('threads', threadKey);
+    if (t && (t.pages || []).includes(page)) enqueuePageHtml(settings, threadKey, page, t);
+  }
+
   /** A thread page that was just saved (new or changed): write its files. */
   async function pageSaved(settings, threadKey, page, snapshot) {
     if (!target(settings)) return;
@@ -188,7 +215,7 @@
     const dir = F.threadDir(threadInfo(t, page));
     const name = F.pageName(page);
     const info = threadInfo(t, page);
-    enqueue(settings, `${dir}/pages/${name}.html`, async () => F.pageHtml(info, await root.TKDB.postsOnPage(threadKey, page), await bookmarkMap(threadKey)), 'text/html');
+    enqueuePageHtml(settings, threadKey, page, t);
     enqueue(settings, `${dir}/text/${name}.md`, async () => F.pageMarkdown(info, await root.TKDB.postsOnPage(threadKey, page), await bookmarkMap(threadKey)), 'text/markdown');
     enqueue(settings, `${dir}/data/${name}.json`, async () => JSON.stringify({ format: 'thread-keeper-page', version: 1, thread: t, page, posts: await root.TKDB.postsOnPage(threadKey, page) }), 'application/json');
     if (snapshot) enqueue(settings, `${dir}/originals/${name}.html`, snapshot, 'text/html');
@@ -309,7 +336,7 @@
   }
 
   root.TKFolder = {
-    pageSaved, otherPageSaved, threadChanged, bookmarksChanged, fileSaved, writeAll, rebuildFromFolder,
+    pageSaved, pageFilesSettled, otherPageSaved, threadChanged, bookmarksChanged, fileSaved, writeAll, rebuildFromFolder,
     status, helper, target,
   };
 })(typeof self !== 'undefined' ? self : this);

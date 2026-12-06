@@ -2,6 +2,12 @@
 
 Each release's notes come from its section below. The text after the version number is the release title.
 
+## Unreleased
+
+- In the web pages in your data folder, a thumbnail inside a post now opens the saved full-size picture or file, not the forum.
+- An attachment that couldn't be saved is marked with the reason, both in the library's reader and in the data folder's pages ("⚠ not saved: you need to be logged in to the forum"). Thread Keeper remembers the reason after Firefox restarts.
+- A page's copy in the data folder is updated once all its images and attachments are in, so its links point at the saved files.
+
 ## 0.2.2: signed by Mozilla
 
 - The first version signed by Mozilla: it installs permanently in regular Firefox, with no more about:debugging.

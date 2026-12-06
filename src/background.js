@@ -61,11 +61,35 @@ let running = 0;
 const MAX_PARALLEL = 2;
 const PAUSE_MS = 250;
 
-// Files that couldn't be saved this session, with the reason (too big, not logged in…)
+// Files that couldn't be saved, with the reason (too big, not logged in…). Kept between sessions so the
+// reader and the data folder can say why a file is missing.
 const failed = new Map();
+const MAX_FAILURES = 5000;
+browser.storage.local.get('fileFailures').then(({ fileFailures }) => {
+  for (const [url, f] of Object.entries(fileFailures || {})) if (!failed.has(url)) failed.set(url, f.reason);
+});
+let failuresTimer = null;
+function saveFailures() {
+  clearTimeout(failuresTimer);
+  failuresTimer = setTimeout(() => {
+    const keep = Array.from(failed.entries()).slice(-MAX_FAILURES);
+    browser.storage.local.set({ fileFailures: Object.fromEntries(keep.map(([url, reason]) => [url, { reason }])) });
+  }, 500);
+}
+function setFailed(url, reason) {
+  failed.delete(url);
+  failed.set(url, reason);
+  saveFailures();
+}
+function clearFailed(url) {
+  if (failed.delete(url)) saveFailures();
+}
+
+// Per thread page: how many of its files are still to come, so its folder copy is rewritten once they're all done.
+const pageJobs = new Map();
 
 /** Queue the images and attachments of some posts that aren't saved yet. Returns how many were queued. */
-async function enqueuePostFiles(posts, threadKey, settings) {
+async function enqueuePostFiles(posts, threadKey, settings, page) {
   const { urls: all, names } = TKParse.fileUrls(posts);
   const urls = all.filter((u) => !queued.has(u));
   if (!urls.length) return 0;
@@ -74,7 +98,11 @@ async function enqueuePostFiles(posts, threadKey, settings) {
   for (const url of urls) {
     if (have.has(url) || queued.has(url)) continue;
     queued.add(url);
-    queue.push({ url, threadKey, nameHint: names.get(url) || '', maxBytes: settings.maxFileMB * 1024 * 1024 });
+    queue.push({ url, threadKey, page, nameHint: names.get(url) || '', maxBytes: settings.maxFileMB * 1024 * 1024 });
+    if (page != null) {
+      const k = threadKey + '|' + page;
+      pageJobs.set(k, (pageJobs.get(k) || 0) + 1);
+    }
     n++;
   }
   pump();
@@ -82,7 +110,7 @@ async function enqueuePostFiles(posts, threadKey, settings) {
 }
 
 function enqueueFiles(parsed, settings) {
-  return enqueuePostFiles(parsed.posts, parsed.threadKey, settings);
+  return enqueuePostFiles(parsed.posts, parsed.threadKey, settings, parsed.page);
 }
 
 /** For one page: how many of its files are still waiting, and which couldn't be saved. */
@@ -115,8 +143,8 @@ async function missingFiles(threadKey, fetch) {
       missing += lacking.length;
       for (const u of lacking) if (failed.has(u)) { failedBefore++; reasons.add(failed.get(u)); }
       if (fetch && lacking.length) {
-        lacking.forEach((u) => failed.delete(u)); // try them again
-        queuedNow += await enqueuePostFiles(posts, t.threadKey, settings);
+        lacking.forEach(clearFailed); // try them again
+        queuedNow += await enqueuePostFiles(posts, t.threadKey, settings, page);
       }
     }
   }
@@ -128,14 +156,23 @@ function pump() {
     const job = queue.shift();
     running++;
     download(job)
-      .then(() => failed.delete(job.url))
+      .then(() => clearFailed(job.url))
       .catch((e) => {
-        failed.set(job.url, e.message);
+        setFailed(job.url, e.message);
         console.warn('Thread Keeper: could not save', job.url, e.message);
       })
       .finally(() => {
         queued.delete(job.url);
         running--;
+        if (job.page != null) {
+          const k = job.threadKey + '|' + job.page;
+          const left = (pageJobs.get(k) || 1) - 1;
+          if (left > 0) pageJobs.set(k, left);
+          else {
+            pageJobs.delete(k);
+            getSettings().then((st) => TKFolder.pageFilesSettled(st, job.threadKey, job.page));
+          }
+        }
         setTimeout(pump, PAUSE_MS);
       });
   }

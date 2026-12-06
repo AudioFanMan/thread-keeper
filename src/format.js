@@ -74,8 +74,8 @@
     return isNaN(d) ? '' : d.toISOString().slice(0, 16).replace('T', ' ');
   }
 
-  /** Remove anything that could run code from a post body, and point images at local copies. */
-  function cleanPostHtml(html, mapUrl) {
+  /** Remove anything that could run code from a post body, and point images (and links to saved files) at local copies. */
+  function cleanPostHtml(html, mapUrl, mapLink) {
     const doc = new DOMParser().parseFromString('<div>' + (html || '') + '</div>', 'text/html');
     const box = doc.body.firstElementChild;
     box.querySelectorAll('script, style, iframe, object, embed, form, input, button, link, meta, base').forEach((n) => n.remove());
@@ -93,7 +93,11 @@
           if (!node.getAttribute('alt')) node.setAttribute('alt', '[image]');
         }
       }
-      if (node.tagName === 'A') node.setAttribute('rel', 'noopener noreferrer');
+      if (node.tagName === 'A') {
+        node.setAttribute('rel', 'noopener noreferrer');
+        const local = mapLink && node.getAttribute('href') && mapLink(node.getAttribute('href'));
+        if (local) node.setAttribute('href', local);
+      }
     }
     return box.innerHTML;
   }
@@ -107,7 +111,7 @@ nav.pager{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0;font-size:15px}.mut
 .post-body blockquote,.post-body .bbCodeBlock{border-left:3px solid #d9e0e6;margin:8px 0;padding:4px 10px;background:#f7f9fb;color:#444}
 .tag{display:inline-block;font-size:12px;background:#e6eef6;color:#2f5d8a;border-radius:10px;padding:0 8px}
 .note{margin:0 14px 10px;padding:6px 10px;background:#fff8e1;border-radius:6px;font-size:14px}
-.att{padding:0 14px 10px;display:flex;flex-wrap:wrap;gap:8px}.att a{border:1px solid #d9e0e6;border-radius:6px;padding:4px 8px;font-size:13px;text-decoration:none}
+.warn{color:#a1301e;font-size:13px}.att{padding:0 14px 10px;display:flex;flex-wrap:wrap;gap:8px}.att a{border:1px solid #d9e0e6;border-radius:6px;padding:4px 8px;font-size:13px;text-decoration:none}
 ol.pages{columns:6 70px;padding-left:20px}table{border-collapse:collapse;width:100%;background:#fff}td,th{border-bottom:1px solid #d9e0e6;padding:6px 8px;text-align:left;font-size:14px}`;
 
   function htmlDoc(title, body) {
@@ -125,8 +129,11 @@ ${body}
   /**
    * Readable copy of one page: the posts, with images pointing at files/ in the thread folder.
    * thread: { threadTitle, threadUrl, page, lastPage, pages (saved page numbers) }
+   * files (optional): { saved: Set of saved file addresses, failed: Map address → reason it couldn't be saved }.
+   * Without it every image and attachment is assumed saved.
    */
-  function pageHtml(thread, posts, bookmarks) {
+  function pageHtml(thread, posts, bookmarks, files) {
+    const isSaved = (url) => !files || files.saved.has(url);
     const pages = thread.pages || [];
     const idx = pages.indexOf(thread.page);
     const prev = idx > 0 ? pages[idx - 1] : null;
@@ -137,14 +144,17 @@ ${body}
 <a href="${esc(online)}">This page on the forum ↗</a></nav>`;
     const body = posts.map((p) => {
       const bm = bookmarks && bookmarks.get(p.key);
-      const attachments = (p.attachments || []).map((a) =>
-        `<a href="../${esc(filePath(a.url, a.name))}">📎 ${esc(a.name)}</a> <a class="muted" href="${esc(a.url)}">(online)</a>`).join(' ');
+      const attachments = (p.attachments || []).map((a) => {
+        if (isSaved(a.url)) return `<span><a href="../${esc(filePath(a.url, a.name))}">📎 ${esc(a.name)}</a> <a class="muted" href="${esc(a.url)}">(online)</a></span>`;
+        const why = files && files.failed.get(a.url);
+        return `<span><a href="${esc(a.url)}">📎 ${esc(a.name)}</a> <span class="${why ? 'warn' : 'muted'}">${why ? '⚠ not saved: ' + esc(why) : '(not saved yet: online only)'}</span></span>`;
+      }).join(' ');
       return `<article class="post" id="post-${esc(p.postId)}">
 <div class="post-head"><strong>#${esc(p.postNumber || '?')}</strong> <strong>${esc(p.author)}</strong> <span class="muted">${esc(when(p.datetime))}</span>
 ${bm ? (bm.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join(' ') : ''}
 <span class="right"><a href="${esc(p.url)}">on forum ↗</a></span></div>
 ${bm && bm.note ? `<div class="note">★ ${esc(bm.note)}</div>` : ''}
-<div class="post-body">${cleanPostHtml(p.html || esc(p.text), localImages(p))}</div>
+<div class="post-body">${cleanPostHtml(p.html || esc(p.text), localImages(p, isSaved), localLinks(p, isSaved))}</div>
 ${attachments ? `<div class="att">${attachments}</div>` : ''}
 </article>`;
     }).join('\n');
@@ -156,10 +166,16 @@ ${body}
 ${pager}`);
   }
 
-  /** Images in a post that Thread Keeper downloads point at their local copy; others (smileys) stay online. */
-  function localImages(p) {
-    const saved = new Set([...(p.images || []), ...(p.attachments || []).map((a) => a.thumb).filter(Boolean)]);
-    return (url) => (saved.has(url) ? '../' + filePath(url) : null);
+  /** Saved images in a post point at their local copy; others (smileys, not saved yet) stay online. */
+  function localImages(p, isSaved) {
+    const ours = new Set([...(p.images || []), ...(p.attachments || []).map((a) => a.thumb).filter(Boolean)]);
+    return (url) => (ours.has(url) && (!isSaved || isSaved(url)) ? '../' + filePath(url) : null);
+  }
+
+  /** Links in a post to its saved attachments (e.g. a thumbnail opening the full picture) point at the local file. */
+  function localLinks(p, isSaved) {
+    const names = new Map((p.attachments || []).map((a) => [a.url, a.name]));
+    return (url) => (names.has(url) && (!isSaved || isSaved(url)) ? '../' + filePath(url, names.get(url)) : null);
   }
 
   /** Plain Markdown for one page: readable as text, and good input for AI tools. */
