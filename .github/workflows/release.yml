@@ -7,6 +7,9 @@ on:
     branches: [main]
     paths: [manifest.json, CHANGELOG.md, .github/workflows/release.yml]
   workflow_dispatch:
+  # Every two hours: publish a version that was waiting for Mozilla's signature
+  schedule:
+    - cron: '17 */2 * * *'
 
 permissions:
   contents: write
@@ -69,13 +72,22 @@ jobs:
             echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          set +e
           node .github/scripts/amo-sign.mjs "dist/thread-keeper-$V.xpi" "$(jq -r .browser_specific_settings.gecko.id manifest.json)" "$V" signed.xpi
+          code=$?
+          set -e
+          if [ $code -eq 3 ]; then
+            echo "::notice::Version $V is waiting for Mozilla's signature; the release will be published once it's signed."
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ $code -eq 0 ] || exit $code
           unzip -l signed.xpi | grep -q 'META-INF/mozilla.rsa' || { echo "The file from Mozilla has no signature"; exit 1; }
           cp signed.xpi "dist/thread-keeper-$V.xpi"
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Release notes from CHANGELOG.md
-        if: steps.v.outputs.exists != 'true'
+        if: steps.v.outputs.exists != 'true' && steps.sign.outputs.pending != 'true'
         id: notes
         run: |
           V=${{ steps.v.outputs.version }}
@@ -113,7 +125,7 @@ jobs:
           cat notes.md
 
       - name: Publish the release
-        if: steps.v.outputs.exists != 'true'
+        if: steps.v.outputs.exists != 'true' && steps.sign.outputs.pending != 'true'
         run: |
           V=${{ steps.v.outputs.version }}
           gh release create "v$V" --target "$GITHUB_SHA" --title "${{ steps.notes.outputs.title }}" --notes-file notes.md \

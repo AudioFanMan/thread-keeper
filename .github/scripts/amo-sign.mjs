@@ -10,7 +10,9 @@ const API = process.env.AMO_API || 'https://addons.mozilla.org/api/v5'; // AMO_A
 const ISSUER = process.env.AMO_JWT_ISSUER;
 const SECRET = process.env.AMO_JWT_SECRET;
 const POLL_MS = +(process.env.AMO_POLL_MS || 15000);
-const GIVE_UP_MS = 45 * 60 * 1000;
+const UPLOAD_CHECK_MS = 30 * 60 * 1000; // Mozilla's automatic check of a fresh upload
+const WAIT_FOR_SIGNING_MS = 20 * 60 * 1000; // after that the version stays in Mozilla's queue; a later run picks it up
+const PENDING = 3; // exit code: not signed yet, try again later
 
 const b64url = (b) => Buffer.from(b).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 function token() {
@@ -57,7 +59,7 @@ async function submit() {
     r = await api('GET', `/addons/upload/${uuid}/`);
     if (r.status !== 200) throw new Error(`Checking upload: HTTP ${r.status} ${r.text.slice(0, 500)}`);
     if (r.json.processed) break;
-    if (Date.now() - start > GIVE_UP_MS) throw new Error('Mozilla did not finish checking the upload in time');
+    if (Date.now() - start > UPLOAD_CHECK_MS) throw new Error('Mozilla did not finish checking the upload in time');
     await sleep(5000);
   }
   if (!r.json.valid) throw new Error('Mozilla rejected the upload: ' + JSON.stringify(r.json.validation, null, 1).slice(0, 3000));
@@ -72,7 +74,8 @@ async function submit() {
 async function main() {
   if (!ISSUER || !SECRET) throw new Error('AMO_JWT_ISSUER and AMO_JWT_SECRET are not set');
   let v = await findVersion();
-  if (v) console.log(`Mozilla already has version ${version}; fetching its signed file.`);
+  const known = !!v;
+  if (known) console.log(`Mozilla already has version ${version}; fetching its signed file.`);
   else await submit();
 
   const start = Date.now();
@@ -90,7 +93,11 @@ async function main() {
       return;
     }
     if (file && file.status === 'disabled') throw new Error('Mozilla disabled this version; see the add-on page on addons.mozilla.org');
-    if (Date.now() - start > GIVE_UP_MS) throw new Error(`Gave up waiting for signing (status: ${status})`);
+    // A version that was already waiting is checked once; a fresh one is waited for a while.
+    if (known || Date.now() - start > WAIT_FOR_SIGNING_MS) {
+      console.log(`Not signed yet (status: ${status}). Mozilla may be reviewing it; a later run will publish it once it's signed.`);
+      process.exit(PENDING);
+    }
     console.log(`Waiting for Mozilla to sign it (status: ${status})…`);
     await sleep(POLL_MS);
   }
