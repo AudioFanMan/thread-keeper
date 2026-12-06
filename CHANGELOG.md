@@ -2,6 +2,13 @@
 
 Each release's notes come from its section below. The text after the version number is the release title.
 
+## 0.2.2: signed by Mozilla
+
+- The first version signed by Mozilla: it installs permanently in regular Firefox, with no more about:debugging.
+- Thread Keeper now has its permanent ID, so a signed install is a new add-on: export your library from the test version first, then import it.
+- If you use the Thread Keeper Helper, install the new helper (1.1.0) from the zip below so it recognises the signed add-on.
+- MIT licence.
+
 ## 0.2.1: see when images and files are saved
 
 - The note on each page stays up while that page's images and attachments save ("2 files still saving…"), then says **✓ all files saved**, or which files couldn't be saved and why (too big, not logged in to the forum, removed from the forum).
