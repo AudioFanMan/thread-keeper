@@ -2,7 +2,7 @@
 
 Each release's notes come from its section below. The text after the version number is the release title.
 
-## Unreleased
+## 0.2.3: thumbnails open the saved picture; missing attachments say why
 
 - In the web pages in your data folder, a thumbnail inside a post now opens the saved full-size picture or file, not the forum.
 - An attachment that couldn't be saved is marked with the reason, both in the library's reader and in the data folder's pages ("⚠ not saved: you need to be logged in to the forum"). Thread Keeper remembers the reason after Firefox restarts.
