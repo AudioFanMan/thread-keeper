@@ -3,6 +3,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const { forumPage } = require('./fixture-forum');
 
 const ROOT = path.resolve(__dirname, '..');
 const SHOTS = process.argv[2] || null;
@@ -35,6 +36,10 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
     }
     if (url.pathname.startsWith('/community/threads/')) {
       return route.fulfill({ status: 200, contentType: 'text/html', body: fs.readFileSync(path.join(__dirname, 'fixture-thread.html')) });
+    }
+    if (url.pathname.startsWith('/community/forums/')) {
+      const m = url.pathname.match(/page-(\d+)/);
+      return route.fulfill({ status: 200, contentType: 'text/html', body: forumPage(m ? +m[1] : 1) });
     }
     if (url.pathname.endsWith('.png')) return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
     if (url.pathname.startsWith('/community/attachments/')) {
@@ -258,6 +263,91 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   check('unsaved page links to forum', (await lib.getAttribute('.coverage a:nth-child(2)', 'href')) === THREAD + 'page-2');
   if (SHOTS) await lib.screenshot({ path: path.join(SHOTS, '3-library-threads.png') });
 
+  /* ---- 4b. Forum indexes: a subforum's list pages become one index, one line per thread ---- */
+  const FORUM = ORIGIN + '/community/forums/amps.8/';
+  const fp = await context.newPage();
+  fp.on('pageerror', (e) => check('no forum page errors', false, e.message));
+  const parsedForum = await (async () => {
+    await fp.goto(FORUM + '?order=view_count&direction=desc');
+    for (const f of ['src/zip.js', 'src/db.js', 'src/format.js', 'src/folder.js', 'src/parse.js', 'src/background.js']) await fp.addScriptTag({ url: ORIGIN + '/__ext/' + f });
+    return fp.evaluate(() => TKParse.parseForum(document, location.href));
+  })();
+  check('forum list: recognised', parsedForum && parsedForum.forumKey === 'www.diyaudio.com:forum:8' && parsedForum.forumName === 'Amps', parsedForum && parsedForum.forumKey);
+  check('forum list: page 1 of 562, sorted by views', parsedForum.page === 1 && parsedForum.lastPage === 562 && parsedForum.order === 'view_count desc', [parsedForum.page, parsedForum.lastPage, parsedForum.order]);
+  const m2x = parsedForum.threads.find((t) => t.title === 'M2X amplifier');
+  check('forum list: one line per thread, thread pages not listed', parsedForum.threads.length === 4 && parsedForum.threads.every((t) => /\/threads\/[^/]+\.\d+\/$/.test(t.url)), parsedForum.threads.map((t) => t.url));
+  check('forum list: thread details', m2x && m2x.threadKey === 'www.diyaudio.com:900003' && m2x.lastPage === 160 && m2x.replies === 3200 && m2x.views === 1100000
+    && m2x.starter === 'BuilderB' && m2x.prefix === 'Amp' && m2x.started.startsWith('2016-03-04') && m2x.lastPoster === 'Reader3', m2x);
+  check('forum list: sticky marked', parsedForum.threads[0].sticky === true && parsedForum.threads[1].sticky === false);
+  check('forum list: rounded counts read', (await fp.evaluate(() => [TKParse.countOf('2K'), TKParse.countOf('6.2M'), TKParse.countOf('1,234'), TKParse.countOf('')])).join() === '2000,6200000,1234,', null);
+  check('thread page is not a forum list', (await fp.evaluate(() => TKParse.parseForumUrl('https://www.diyaudio.com/community/threads/x.5/'))) === null);
+
+  // Visiting list pages with Thread Keeper on adds them to the index
+  await fp.addStyleTag({ url: ORIGIN + '/__ext/src/content.css' });
+  await fp.addScriptTag({ url: ORIGIN + '/__ext/src/content.js' });
+  const fSaved = await fp.evaluate(() => browser.runtime.sendMessage({ type: 'setTabOn', tabId: 1, on: true }));
+  check('forum list page: saved as part of the forum', fSaved.saved && fSaved.forum === 'Amps' && fSaved.threads === 4, fSaved);
+  await fp.waitForSelector('.tk-toast');
+  check('forum list page: notice says threads were added', (await fp.textContent('.tk-toast')).includes('Added 4 threads to your Amps index (list page 1 of 562)'));
+  check('forum list page: no bookmark buttons', (await fp.locator('.tk-star').count()) === 0);
+  // Page 2 (in this test, through the same background as a second visit)
+  const fl2 = await fp.evaluate(async (html) => {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const forum = TKParse.parseForum(doc, 'https://www.diyaudio.com/community/forums/amps.8/page-2?order=view_count&direction=desc');
+    await browser.runtime.sendMessage({ type: 'savePage', url: 'https://www.diyaudio.com/community/forums/amps.8/page-2?order=view_count&direction=desc', title: 'Amps | Page 2', host: 'www.diyaudio.com', parsed: null, forum, snapshot: html, fingerprint: 'p2' });
+    const ix = (await TKDB.forumIndexes())[0];
+    return { n: ix.threads.size, pages: ix.listPages.length, name: ix.forumName };
+  }, forumPage(2));
+  check('forum index: two list pages combine into one index', fl2.pages === 2 && fl2.name === 'Amps', fl2);
+  check('forum index: a thread on both pages is still one line', fl2.n === 5, fl2);
+  const listRec = await fp.evaluate(() => TKDB.get('pages', location.href.split('#')[0]));
+  check('forum list page: kept in Saved pages too', listRec && listRec.forumKey === 'www.diyaudio.com:forum:8' && listRec.title === 'Amps' && listRec.hasSnapshot, listRec && listRec.title);
+
+  // An older saved copy of a list page (saved before this version) is read when the library opens
+  await fp.evaluate(async (html) => {
+    const url = 'https://www.diyaudio.com/community/forums/other-amps.9/?order=view_count&direction=desc';
+    await TKDB.put('pages', { url, host: 'www.diyaudio.com', title: 'Other | diyAudio', threadKey: null, page: null, postCount: 0, size: html.length, hasSnapshot: true, savedAt: Date.now() - 1000, checkedAt: Date.now() });
+    await TKDB.put('snapshots', { url, html: html.replace(/Amps/g, 'Other amps') });
+  }, forumPage(1));
+
+  await lib.goto(LIB + '#forums');
+  await lib.waitForSelector('#forum-body tr');
+  await lib.waitForFunction(() => document.querySelectorAll('#forum-pick option').length === 2);
+  check('library: older saved list page read into its own index', (await lib.$$eval('#forum-pick option', (o) => o.map((x) => x.textContent))).join('|') === 'Amps (5)|Other amps (4)');
+  check('library: forum index lists each thread once', (await lib.locator('#forum-body tr').count()) === 5);
+  check('library: most viewed first, sticky included', (await lib.textContent('#forum-body tr:first-child td:nth-child(2) a')).startsWith('Big class A build'));
+  check('library: index says how much of the list was visited', (await lib.textContent('#forum-summary')).includes('5 threads from 2 list pages') && (await lib.textContent('#forum-summary')).includes('562 pages'));
+  const sampleRow = lib.locator('#forum-body tr', { hasText: 'Sample Speaker Build Thread' });
+  check('library: saved thread opens in the reader', (await sampleRow.locator('td:nth-child(2) a').first().getAttribute('href')) === '#reader/' + encodeURIComponent('www.diyaudio.com:12345') + '/3');
+  check('library: saved thread shows pages saved', (await sampleRow.locator('td:nth-child(3)').textContent()).includes('1 of 41 pages'));
+  check('library: unsaved thread opens on the forum', (await lib.locator('#forum-body tr', { hasText: 'M2X amplifier' }).locator('td:nth-child(2) a').first().getAttribute('href')) === ORIGIN + '/community/threads/m2x-amplifier.900003/');
+  await lib.fill('#forum-find', 'm2x');
+  await lib.waitForFunction(() => document.querySelectorAll('#forum-body tr').length === 1);
+  check('library: find a thread by name', (await lib.textContent('#forum-body tr')).includes('M2X amplifier'));
+  await lib.click('#forum-body tr .pin');
+  await lib.fill('#forum-find', '');
+  await lib.waitForFunction(() => document.querySelectorAll('#forum-body tr').length === 5);
+  check('library: pinned thread goes to the top', (await lib.textContent('#forum-body tr:first-child')).includes('M2X amplifier') && (await lib.getAttribute('#forum-body tr:first-child', 'class')) === 'pinned');
+  await lib.selectOption('#forum-sort', 'latest');
+  check('library: sort by latest post keeps the pin first', (await lib.textContent('#forum-body tr:nth-child(2)')).includes('Big class A build'));
+  await lib.check('#forum-saved');
+  await lib.waitForFunction(() => document.querySelectorAll('#forum-body tr').length === 1);
+  check('library: only threads I have saved', (await lib.textContent('#forum-body tr')).includes('Sample Speaker Build Thread'));
+  await lib.uncheck('#forum-saved');
+  await lib.selectOption('#forum-sort', 'views');
+  const fhtml = await lib.evaluate(() => {
+    const ix = forumState.indexes[0];
+    return TKFormat.forumIndexHtml(ix, state.threads, new Map(), forumState.pins, true);
+  });
+  check('index web page: one row per thread, pinned first', (fhtml.match(/<tr data-find/g) || []).length === 5 && fhtml.indexOf('M2X amplifier') < fhtml.indexOf('Big class A build'));
+  check('index web page: links a saved thread to its folder', fhtml.includes('href="../../../threads/diyaudio.com/12345-sample-speaker-build-thread/index.html"'));
+  check('index web page: folder path', (await lib.evaluate(() => TKFormat.forumDir(forumState.indexes[0]))) === 'forums/diyaudio.com/8-amps');
+  if (SHOTS) await lib.screenshot({ path: path.join(SHOTS, '3b-library-forums.png') });
+  await lib.goto(LIB + '#pages');
+  await lib.waitForSelector('#pages-body tr');
+  check('saved pages: list page links to its forum index', (await lib.locator('#pages-body a', { hasText: 'Forum index' }).count()) >= 2);
+  await fp.close();
+
   await lib.goto(LIB + '#reader/' + encodeURIComponent('www.diyaudio.com:12345') + '/3/1000042');
   await lib.waitForSelector('article.post');
   check('reader shows 3 posts', (await lib.locator('article.post').count()) === 3);
@@ -338,7 +428,7 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
 
   await lib.goto(LIB + '#pages');
   await lib.waitForSelector('#pages-body tr');
-  check('saved pages list', (await lib.locator('#pages-body tr').count()) === 1);
+  check('saved pages list (1 thread page, 3 forum list pages)', (await lib.locator('#pages-body tr').count()) === 4);
   await lib.click('text=Full page');
   await lib.waitForFunction(() => document.getElementById('snapshot-frame').srcdoc.length > 1000);
   check('full-page copy opens', true);
@@ -373,7 +463,8 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   await lib.evaluate(() => TKDB.clearAll());
   await lib.setInputFiles('#import-file', zipPath);
   await lib.waitForFunction(() => /^Imported/.test(document.getElementById('backup-msg').textContent));
-  check('restore message', /2 bookmarks, 1 threads, 1 pages, 3 posts and 2 images and attachments/.test(await lib.textContent('#backup-msg')), await lib.textContent('#backup-msg'));
+  check('restore keeps forum indexes', (await lib.evaluate(async () => (await TKDB.forumIndexes()).length)) === 2);
+  check('restore message', /2 bookmarks, 1 threads, 4 pages, 3 posts and 2 images and attachments/.test(await lib.textContent('#backup-msg')), await lib.textContent('#backup-msg'));
   const after = await lib.evaluate(async () => {
     const files = await TKDB.getAll('files');
     const bytes = {};
@@ -406,7 +497,8 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
     const afterImport = await TKDB.counts();
     return { afterDelete, result, afterImport };
   });
-  check('delete thread keeps bookmarks', r.afterDelete.posts === 0 && r.afterDelete.files === 0 && r.afterDelete.pages === 0 && r.afterDelete.snapshots === 0 && r.afterDelete.bookmarks === 2, r.afterDelete);
+  check('delete thread keeps bookmarks', r.afterDelete.posts === 0 && r.afterDelete.files === 0 && r.afterDelete.pages === 3 && r.afterDelete.snapshots === 3 && r.afterDelete.bookmarks === 2, r.afterDelete);
+  check('deleting a thread keeps the forum indexes', r.afterDelete.pages === 3);
   check('import restores bookmarks', r.afterImport.bookmarks === 2 && r.afterImport.threads === 1, r.afterImport);
   await lib.goto(LIB + '#contents/' + encodeURIComponent('www.diyaudio.com:12345'));
   await lib.waitForSelector('.toc-group');

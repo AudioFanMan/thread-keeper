@@ -26,12 +26,15 @@ function showStatus(st) {
   el.classList.toggle('ok', !!st.saved);
   const day = (ms) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   if (st.saved && st.unchanged) {
-    el.textContent = (st.thread ? `Page ${st.page}${st.lastPage > 1 ? ' of ' + st.lastPage : ''} of “${st.thread}”` : 'This page')
+    el.textContent = (st.thread ? `Page ${st.page}${st.lastPage > 1 ? ' of ' + st.lastPage : ''} of “${st.thread}”`
+      : st.forum ? `List page ${st.page} of the ${st.forum} forum` : 'This page')
       + ` is already saved. Nothing has changed since ${day(st.savedAt)}, so it wasn't saved again.`
       + (st.stars != null ? ` Bookmark buttons on ${st.stars} posts.` : '');
   } else if (st.saved && st.thread) {
     el.textContent = `Saved page ${st.page}${st.lastPage > 1 ? ' of ' + st.lastPage : ''} of “${st.thread}” (${st.posts} posts).`
       + (st.stars != null ? ` Bookmark buttons added to ${st.stars} posts.` : '');
+  } else if (st.saved && st.forum) {
+    el.textContent = `Added ${st.threads} threads from list page ${st.page} of ${st.lastPage} to your ${st.forum} index (library → Forums).`;
   } else if (st.saved) {
     el.textContent = 'This page is saved.';
   } else if (st.on === false) {

@@ -12,6 +12,7 @@
     <nav>
       <a href="#search" data-view="search">Search</a>
       <a href="#threads" data-view="threads">Threads</a>
+      <a href="#forums" data-view="forums">Forums</a>
       <a href="#contents" data-view="contents">Contents</a>
       <a href="#ask" data-view="ask">Ask an AI</a>
       <a href="#pages" data-view="pages">Saved pages</a>
@@ -50,6 +51,8 @@
           <dd>Find any post you've read, by words, an exact phrase in quotes, <code>author:name</code> or <code>tag:schematic</code>.</dd>
           <dt><a href="#threads">Threads</a></dt>
           <dd>Every thread you've visited, with a map of its pages: one square per page, blue if you've read and saved it. Click a blue square to read it offline, or a grey one to open it on the forum. <strong>Get missing images &amp; files</strong> downloads any images or attachments that didn't finish, without visiting the pages again.</dd>
+          <dt><a href="#forums">Forums</a></dt>
+          <dd>An index of a whole subforum, such as Pass Labs: one line per thread, with its views, replies and how much of it you've saved. Open a subforum's list of threads on the forum (sorted however you like) and each list page you visit adds its threads. Find a thread by name, pin the ones you follow, or download the index as a web page.</dd>
           <dt><a href="#contents">Contents</a></dt>
           <dd>The table of contents for a thread, built from your bookmarks and grouped by tag. You can download it, or copy it as forum code to post in the thread.</dd>
           <dt><a href="#ask">Ask an AI</a></dt>
@@ -91,6 +94,30 @@
       <h2>Saved threads</h2>
       <p class="muted">Each square is one page of the thread. Filled squares are saved and open offline; empty squares open the page on the forum, and Thread Keeper saves it when you visit.</p>
       <div id="thread-list"></div>
+    </section>
+
+    <!-- Forums -->
+    <section id="view-forums" class="view">
+      <h2>Forum indexes</h2>
+      <p class="muted">One line per thread for each subforum whose list of threads you've opened (for example Pass Labs). Open more pages of a subforum's list on the forum and they are added here. A thread is always one line, however many pages it has.</p>
+      <div class="toolbar">
+        <label id="forum-pick-label">Forum <select id="forum-pick"></select></label>
+        <input id="forum-find" type="search" autocomplete="off" placeholder="Find a thread, e.g. M2X">
+        <label>Sort <select id="forum-sort">
+          <option value="views">Most viewed</option>
+          <option value="replies">Most replies</option>
+          <option value="latest">Latest post</option>
+          <option value="started">Newest thread</option>
+          <option value="title">Title A–Z</option>
+        </select></label>
+        <label class="check"><input type="checkbox" id="forum-saved"> Only threads I've saved</label>
+        <button id="forum-download" type="button">Download as web page</button>
+      </div>
+      <p id="forum-summary" class="muted"></p>
+      <table class="forum-table">
+        <thead><tr><th title="Pin a thread to keep it at the top">★</th><th>Thread</th><th>Saved</th><th>Replies</th><th>Views</th><th>Last post</th></tr></thead>
+        <tbody id="forum-body"></tbody>
+      </table>
     </section>
 
     <!-- Reader -->
@@ -272,6 +299,7 @@
 
   <script src="../src/zip.js"></script>
   <script src="../src/db.js"></script>
+  <script src="../src/parse.js"></script>
   <script src="../src/format.js"></script>
   <script src="library.js"></script>
 </body>

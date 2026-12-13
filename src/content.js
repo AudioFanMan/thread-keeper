@@ -37,9 +37,10 @@
   }
 
   /** A short code that changes when the posts on the page change (text, edits, attachments). */
-  async function fingerprintOf(parsed) {
+  async function fingerprintOf(parsed, forum) {
     const basis = parsed
       ? JSON.stringify(parsed.posts.map((p) => [p.postId, p.html, p.attachments.map((a) => a.url)]))
+      : forum ? JSON.stringify(forum.threads)
       : (document.body ? document.body.textContent.replace(/\s+/g, ' ') : '');
     const bytes = new TextEncoder().encode(basis);
     if (window.crypto && crypto.subtle) {
@@ -66,17 +67,20 @@
       return status;
     }
     const parsed = TKParse.parse(document, location.href);
+    // A subforum's list of threads: one line per thread goes into that forum's index.
+    const forum = parsed ? null : TKParse.parseForum(document, location.href);
     const pageUrl = parsed ? parsed.pageUrl : location.href.split('#')[0];
-    const fingerprint = await fingerprintOf(parsed);
+    const fingerprint = await fingerprintOf(parsed, forum);
     const fileUrls = parsed && settings.saveFiles ? TKParse.fileUrls(parsed.posts).urls : [];
-    const where = parsed ? `Page ${parsed.page}${parsed.lastPage > 1 ? ' of ' + parsed.lastPage : ''}` : 'This page';
+    const where = parsed ? `Page ${parsed.page}${parsed.lastPage > 1 ? ' of ' + parsed.lastPage : ''}`
+      : forum ? `${forum.forumName} list page ${forum.page}` : 'This page';
 
     let check = { unchanged: false };
     if (!force) check = await api.runtime.sendMessage({ type: 'checkPage', pageUrl, fingerprint, parsed });
 
     if (check.unchanged) {
       status = { saved: true, unchanged: true, savedAt: check.savedAt };
-      toast(`${where} already saved, no changes since ${fmtDay(check.savedAt)}`, parsed, fileUrls);
+      toast(`${where} already saved, no changes since ${fmtDay(check.savedAt)}`, parsed, fileUrls, forum);
     } else {
       const result = await api.runtime.sendMessage({
         type: 'savePage',
@@ -84,12 +88,16 @@
         title: document.title,
         host: location.hostname,
         parsed,
+        forum,
         fingerprint,
         snapshot: settings.snapshots ? snapshot() : null,
       });
       status = { saved: true, unchanged: false, posts: result.posts };
-      toast(parsed ? `Saved page ${parsed.page}${parsed.lastPage > 1 ? ' of ' + parsed.lastPage : ''} · ${result.posts} posts` : 'Page saved', parsed, fileUrls);
+      toast(parsed ? `Saved page ${parsed.page}${parsed.lastPage > 1 ? ' of ' + parsed.lastPage : ''} · ${result.posts} posts`
+        : forum ? `Added ${forum.threads.length} threads to your ${forum.forumName} index (list page ${forum.page} of ${forum.lastPage})`
+        : 'Page saved', parsed, fileUrls, forum);
     }
+    if (forum) Object.assign(status, { forum: forum.forumName, page: forum.page, lastPage: forum.lastPage, threads: forum.threads.length });
     if (parsed) {
       Object.assign(status, { posts: parsed.posts.length, thread: parsed.threadTitle, page: parsed.page, lastPage: parsed.lastPage });
       addLibraryButton(parsed);
@@ -113,7 +121,7 @@
   let filesTimer = null;
   let filesBusy = null; // this page's file addresses while some are still saving
 
-  function toast(text, parsed, fileUrls) {
+  function toast(text, parsed, fileUrls, forum) {
     // A later note (e.g. "Bookmark saved") keeps showing the file progress
     if (fileUrls === undefined && filesBusy) fileUrls = filesBusy;
     document.querySelectorAll('.tk-toast').forEach((n) => n.remove());
@@ -129,7 +137,7 @@
     link.type = 'button';
     link.className = 'tk-toast-link';
     link.textContent = 'Open library';
-    link.addEventListener('click', () => openLibrary(parsed ? 'threads' : 'pages'));
+    link.addEventListener('click', () => openLibrary(parsed ? 'threads' : forum ? 'forums/' + encodeURIComponent(forum.forumKey) : 'pages'));
     el.append(link);
     document.body.appendChild(el);
 

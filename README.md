@@ -42,6 +42,10 @@ The library has these sections:
    - **Saved pages**: every saved page, including the full copy of each page.
    - **Settings**: which sites Thread Keeper works on (diyaudio.com by default; any XenForo forum works), whether to switch on automatically in every tab, whether to keep full-page copies and download files, and a size limit for files. Also export and import, in three sizes: **bookmarks** only (small, for sharing an index with others), **everything without images** (bookmarks plus all post text), and **everything with images** (one `.zip` with page copies, images and attachments too: a complete backup, or a way to move your library to another computer).
 
+## Forum indexes
+
+Open a subforum's list of threads (for example Pass Labs) with Thread Keeper on, and page through it in any sort order. Each list page you visit adds its threads to that subforum's index in the library's **Forums** tab: one line per thread, with its starter, replies, views, last post and how much of it you've saved. Find a thread by name, sort, and pin the ones you follow. Thread pages are only saved when you open them.
+
 ## Data folder
 
 Firefox keeps the library in its own storage. In **Settings → Data folder** you can also have Thread Keeper keep it as ordinary files that you can open, back up, sync (Dropbox, OneDrive…) or point an AI at:

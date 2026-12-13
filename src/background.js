@@ -213,6 +213,7 @@ async function handle(msg, sender) {
       // Only real saves (new or changed pages) reach here, so only those are written to the folder.
       if (msg.parsed) TKFolder.pageSaved(settings, msg.parsed.threadKey, msg.parsed.page, msg.snapshot);
       else TKFolder.otherPageSaved(settings, msg.url, msg.snapshot);
+      if (!msg.parsed && msg.forum) TKFolder.forumsChanged(settings, null);
       if (msg.parsed && settings.saveFiles) await enqueueFiles(msg.parsed, settings);
       if (sender && sender.tab) paintBadge(sender.tab.id, true, msg.parsed ? String(result.posts) : '✓');
       return result;
@@ -297,6 +298,10 @@ async function handle(msg, sender) {
       all.forEach((b) => (b.tags || []).forEach((t) => tags.add(t)));
       return Array.from(tags).sort((a, b) => a.localeCompare(b));
     }
+
+    case 'forumsChanged': // the library pinned a thread or read forum lists out of older saved pages
+      await TKFolder.forumsChanged(await getSettings(), null);
+      return true;
 
     case 'openLibrary':
       await openLibrary(msg.hash);

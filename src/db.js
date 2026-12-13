@@ -177,8 +177,45 @@
     await done(tx);
   }
 
+  /** What a forum list page keeps: its place in the list and one line per thread it showed. */
+  function forumRecord(f) {
+    if (!f || !f.forumKey || !Array.isArray(f.threads)) return null;
+    const keep = ['threadId', 'threadKey', 'url', 'title', 'prefix', 'starter', 'started', 'lastPage', 'replies', 'views', 'lastPost', 'lastPoster', 'sticky'];
+    return {
+      forumKey: f.forumKey, forumId: f.forumId, forumUrl: f.forumUrl, forumName: f.forumName, host: f.host,
+      page: f.page, lastPage: f.lastPage, order: f.order || '',
+      threads: f.threads.map((t) => Object.fromEntries(keep.map((k) => [k, t[k] === undefined ? null : t[k]]))),
+    };
+  }
+
+  /**
+   * Every forum index: list pages from all sort orders combined, one entry per thread
+   * (the newest list page's figures win). Returns [{forumKey, forumName, forumUrl, host,
+   * listPages: [{url, page, lastPage, order, savedAt}], threads: Map threadId → entry}].
+   */
+  async function forumIndexes() {
+    const pages = (await getAll('pages')).filter((p) => p.forum).sort((a, b) => a.savedAt - b.savedAt);
+    const byKey = new Map();
+    for (const p of pages) {
+      const f = p.forum;
+      let ix = byKey.get(f.forumKey);
+      if (!ix) {
+        ix = { forumKey: f.forumKey, forumName: f.forumName, forumUrl: f.forumUrl, host: f.host, listPages: [], threads: new Map() };
+        byKey.set(f.forumKey, ix);
+      }
+      ix.forumName = f.forumName || ix.forumName;
+      ix.listPages.push({ url: p.url, page: f.page, lastPage: f.lastPage, order: f.order, savedAt: p.savedAt });
+      f.threads.forEach((t, i) => {
+        const old = ix.threads.get(t.threadId);
+        ix.threads.set(t.threadId, Object.assign({}, old, t, { seenAt: p.savedAt, listPage: f.page, listOrder: f.order, listPos: i }));
+      });
+    }
+    return Array.from(byKey.values());
+  }
+
   async function savePage(msg) {
     const { url, title, host, parsed, snapshot, fingerprint } = msg;
+    const forum = parsed ? null : forumRecord(msg.forum);
     const db = await open();
     const now = Date.now();
     const pageUrl = parsed ? parsed.pageUrl : stripHash(url);
@@ -187,8 +224,11 @@
     tx.objectStore('pages').put({
       url: pageUrl,
       host,
-      title: parsed ? parsed.threadTitle : title,
+      title: parsed ? parsed.threadTitle : forum ? forum.forumName + (forum.page > 1 ? ' · list page ' + forum.page : '') : title,
       threadKey: parsed ? parsed.threadKey : null,
+      forumKey: forum ? forum.forumKey : null,
+      forum,
+      forumChecked: true,
       page: parsed ? parsed.page : null,
       postCount: parsed ? parsed.posts.length : 0,
       size: snapshot ? snapshot.length : 0,
@@ -447,7 +487,7 @@
   }
 
   root.TKDB = {
-    open, get, getAll, put, remove, counts, savePage, unchangedPage, touchPage, postsOnPage, hasFiles, getFiles, searchRecord,
+    open, get, getAll, put, remove, counts, savePage, forumRecord, forumIndexes, unchangedPage, touchPage, postsOnPage, hasFiles, getFiles, searchRecord,
     deleteThread, clearAll, exportData, importData, exportArchive, importArchive, stripHash,
   };
 })(typeof self !== 'undefined' ? self : this);

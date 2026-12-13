@@ -2,6 +2,14 @@
 
 Each release's notes come from its section below. The text after the version number is the release title.
 
+## 0.2.4: forum indexes (one line per thread)
+
+- New **Forums** tab in the library. Open a subforum's list of threads (for example Pass Labs, sorted by views) with Thread Keeper on, and every list page you visit adds its threads to that subforum's index: one line per thread, however many pages the thread has.
+- Find a thread by name (e.g. M2X), sort by views, replies, latest post or newest thread, show only threads you've saved, and pin the ones you follow to the top.
+- Saved threads open in the reader; others open on the forum. Each line shows how many of the thread's pages you've saved and your bookmarks in it.
+- List pages you saved with an earlier version are read into the index when you open the Forums tab.
+- With a data folder, each index is also written as a web page under forums/, and listed on the folder's front page. "Download as web page" saves one anywhere.
+
 ## 0.2.3: thumbnails open the saved picture; missing attachments say why
 
 - In the web pages in your data folder, a thumbnail inside a post now opens the saved full-size picture or file, not the forum.

@@ -428,6 +428,130 @@ async function renderThreads() {
   }
 }
 
+/* ---------- forum indexes ---------- */
+
+let forumState = { indexes: [], key: null, pins: [] };
+
+/** Older saved copies of forum list pages (saved before Thread Keeper read them): read their threads now. */
+async function scanOldForumPages() {
+  const todo = (await TKDB.getAll('pages')).filter((p) => !p.forumChecked && !p.threadKey && p.hasSnapshot && /\/forums\//.test(p.url));
+  let found = 0;
+  for (const p of todo) {
+    let forum = null;
+    try {
+      const snap = await TKDB.get('snapshots', p.url);
+      if (snap) forum = TKDB.forumRecord(TKParse.parseForum(new DOMParser().parseFromString(snap.html, 'text/html'), p.url));
+    } catch (e) { forum = null; }
+    const rec = Object.assign({}, p, { forumChecked: true });
+    if (forum) {
+      Object.assign(rec, { forum, forumKey: forum.forumKey, title: forum.forumName + (forum.page > 1 ? ' · list page ' + forum.page : '') });
+      found++;
+    }
+    await TKDB.put('pages', rec);
+  }
+  if (found) browser.runtime.sendMessage({ type: 'forumsChanged' }).catch(() => {});
+  return found;
+}
+
+async function renderForums(key) {
+  await scanOldForumPages();
+  forumState.indexes = (await TKDB.forumIndexes()).sort((a, b) => b.threads.size - a.threads.size);
+  forumState.pins = (await browser.storage.local.get('forumPins')).forumPins || [];
+  const pick = $('#forum-pick');
+  pick.textContent = '';
+  forumState.indexes.forEach((ix) => pick.append(el('option', { value: ix.forumKey }, `${ix.forumName} (${ix.threads.size})`)));
+  $('#forum-pick-label').hidden = forumState.indexes.length < 2;
+  forumState.key = forumState.indexes.some((ix) => ix.forumKey === key) ? key : (forumState.indexes[0] || {}).forumKey || null;
+  pick.value = forumState.key || '';
+  drawForum();
+}
+
+function currentForum() {
+  return forumState.indexes.find((ix) => ix.forumKey === forumState.key) || null;
+}
+
+function drawForum() {
+  const ix = currentForum();
+  const body = $('#forum-body');
+  body.textContent = '';
+  if (!ix) {
+    $('#forum-summary').textContent = '';
+    body.append(el('tr', {}, el('td', { colspan: 6, class: 'empty' },
+      'No forum index yet. With Thread Keeper on, open a subforum’s list of threads on diyAudio (for example Pass Labs, sorted by views) and page through it: every list page you open adds its threads here, one line each.')));
+    return;
+  }
+  const find = $('#forum-find').value.trim().toLowerCase();
+  const onlySaved = $('#forum-saved').checked;
+  const sort = $('#forum-sort').value;
+  const pins = new Set(forumState.pins);
+  const bm = new Map();
+  state.bookmarks.forEach((b) => bm.set(b.threadKey, (bm.get(b.threadKey) || 0) + 1));
+  const time = (iso) => (iso ? Date.parse(iso) || 0 : 0);
+  const by = {
+    views: (a, b) => (b.views || 0) - (a.views || 0) || (b.replies || 0) - (a.replies || 0),
+    replies: (a, b) => (b.replies || 0) - (a.replies || 0),
+    latest: (a, b) => time(b.lastPost) - time(a.lastPost),
+    started: (a, b) => time(b.started) - time(a.started),
+    title: (a, b) => a.title.localeCompare(b.title),
+  }[sort];
+  const all = Array.from(ix.threads.values());
+  const rows = all
+    .filter((t) => !find || (t.title + ' ' + (t.prefix || '') + ' ' + (t.starter || '')).toLowerCase().includes(find))
+    .filter((t) => !onlySaved || state.threads.has(t.threadKey))
+    .sort((a, b) => (pins.has(b.threadKey) - pins.has(a.threadKey)) || by(a, b));
+
+  const lastList = Math.max(0, ...ix.listPages.map((l) => l.lastPage || 0));
+  const seen = new Set(ix.listPages.map((l) => (l.order || '') + '|' + l.page)).size;
+  $('#forum-summary').replaceChildren(
+    `${all.length.toLocaleString()} threads from ${seen} list page${seen === 1 ? '' : 's'} you've opened`,
+    lastList ? ` (the forum's list has ${lastList.toLocaleString()} pages; open more to add their threads)` : '',
+    find || onlySaved ? ` · showing ${rows.length.toLocaleString()}` : '',
+    ' · ',
+    el('a', { href: ix.forumUrl, target: '_blank', rel: 'noopener' }, 'Open the forum ↗'));
+
+  for (const t of rows.slice(0, 2000)) {
+    const st = state.threads.get(t.threadKey);
+    const have = st ? (st.pages || []).slice().sort((a, b) => a - b) : [];
+    const pinned = pins.has(t.threadKey);
+    const n = bm.get(t.threadKey) || 0;
+    body.append(el('tr', { class: pinned ? 'pinned' : '' },
+      el('td', {}, el('button', {
+        type: 'button', class: 'pin' + (pinned ? ' on' : ''), title: pinned ? 'Unpin' : 'Pin to the top',
+        onclick: async () => {
+          const set = new Set(forumState.pins);
+          if (set.has(t.threadKey)) set.delete(t.threadKey); else set.add(t.threadKey);
+          forumState.pins = Array.from(set);
+          await browser.storage.local.set({ forumPins: forumState.pins });
+          browser.runtime.sendMessage({ type: 'forumsChanged' }).catch(() => {});
+          drawForum();
+        },
+      }, pinned ? '★' : '☆')),
+      el('td', {},
+        t.prefix ? el('span', { class: 'tag' }, t.prefix) : null, t.prefix ? ' ' : null,
+        have.length
+          ? el('a', { href: readerHash(t.threadKey, have[0]), title: 'Read your saved copy' }, t.title)
+          : el('a', { href: t.url, target: '_blank', rel: 'noopener', title: 'Not saved yet: opens on the forum' }, t.title + ' ↗'),
+        el('div', { class: 'muted' },
+          [t.starter, t.started ? 'started ' + fmtDate(t.started) : '', t.sticky ? 'sticky' : '', `${t.lastPage} page${t.lastPage === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
+          have.length ? ' · ' : '', have.length ? el('a', { href: t.url, target: '_blank', rel: 'noopener' }, 'on the forum ↗') : null)),
+      el('td', {}, have.length ? `${have.length} of ${Math.max(t.lastPage || 1, (st && st.lastPage) || 1)} pages` : el('span', { class: 'muted' }, 'none'),
+        n ? el('div', {}, el('a', { href: '#contents/' + encodeURIComponent(t.threadKey) }, `${n} bookmark${n === 1 ? '' : 's'}`)) : null),
+      el('td', { class: 'num' }, TKFormat.shortCount(t.replies)),
+      el('td', { class: 'num' }, TKFormat.shortCount(t.views)),
+      el('td', {}, t.lastPost ? fmtDate(t.lastPost) : '', t.lastPoster ? el('div', { class: 'muted' }, t.lastPoster) : null),
+    ));
+  }
+  if (rows.length > 2000) body.append(el('tr', {}, el('td', { colspan: 6, class: 'muted' }, 'Showing the first 2,000. Use the find box to narrow down.')));
+}
+
+function downloadForum() {
+  const ix = currentForum();
+  if (!ix) return;
+  const bm = new Map();
+  state.bookmarks.forEach((b) => bm.set(b.threadKey, (bm.get(b.threadKey) || 0) + 1));
+  download(safeName(ix.forumName + ' index') + '.html', TKFormat.forumIndexHtml(ix, state.threads, bm, forumState.pins, false), 'text/html');
+}
+
 /* ---------- offline reader ---------- */
 
 function sanitizeInto(container, html, fileMap) {
@@ -669,6 +793,7 @@ function drawPages() {
       el('td', {}, fmtSize(p.size)),
       el('td', {},
         p.threadKey ? el('a', { href: readerHash(p.threadKey, p.page) }, 'Reader') : null, ' ',
+        p.forumKey ? el('a', { href: '#forums/' + encodeURIComponent(p.forumKey) }, 'Forum index') : null, ' ',
         p.hasSnapshot ? el('a', { href: '#snapshot/' + encodeURIComponent(p.url) }, 'Full page') : null, ' ',
         el('a', { href: p.url, target: '_blank', rel: 'noopener' }, 'Online ↗')),
     ));
@@ -786,6 +911,7 @@ async function route() {
 
   switch (view) {
     case 'threads': await renderThreads(); break;
+    case 'forums': await renderForums(rest[0] ? decodeURIComponent(rest[0]) : null); break;
     case 'reader': await renderReader(decodeURIComponent(rest[0] || ''), parseInt(rest[1] || '1', 10), rest[2]); break;
     case 'contents': renderContents(rest[0] ? decodeURIComponent(rest[0]) : null); break;
     case 'pages': await renderPages(); break;
@@ -1004,6 +1130,11 @@ function wire() {
   ['#f-thread', '#f-sort', '#f-bm', '#f-att', '#f-img'].forEach((s) => $(s).addEventListener('change', runSearch));
   $('#more').addEventListener('click', showMoreResults);
 
+  $('#forum-pick').addEventListener('change', (e) => { location.hash = '#forums/' + encodeURIComponent(e.target.value); });
+  $('#forum-find').addEventListener('input', drawForum);
+  $('#forum-sort').addEventListener('change', drawForum);
+  $('#forum-saved').addEventListener('change', drawForum);
+  $('#forum-download').addEventListener('click', downloadForum);
   $('#toc-thread').addEventListener('change', (e) => { location.hash = '#contents/' + encodeURIComponent(e.target.value); });
   $('#toc-export-html').addEventListener('click', () => {
     const key = $('#toc-thread').value;

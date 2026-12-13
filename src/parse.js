@@ -204,5 +204,111 @@
     return { urls: Array.from(new Set(urls)).filter((u) => /^https?:/.test(u)), names };
   }
 
-  root.TKParse = { parse, parseThreadUrl, plainText, fileUrls };
+  /** Which forum (subforum) a list-page address belongs to: /forums/<slug>.<id>/page-N */
+  function parseForumUrl(url) {
+    let u;
+    try { u = new URL(url); } catch (e) { return null; }
+    const m = u.pathname.match(/\/forums\/(?:([^/]+)\.)?(\d+)(?:\/|$)(?:page-(\d+))?/);
+    if (!m) return null;
+    const prefix = u.pathname.slice(0, u.pathname.indexOf(m[0]));
+    return {
+      host: u.hostname,
+      forumId: m[2],
+      urlPage: m[3] ? parseInt(m[3], 10) : null,
+      forumUrl: u.origin + prefix + '/forums/' + (m[1] ? m[1] + '.' : '') + m[2] + '/',
+    };
+  }
+
+  /** "2K" → 2000, "1.2M" → 1200000, "12,345" → 12345. Forums shorten big counts. */
+  function countOf(s) {
+    const m = String(s || '').replace(/,/g, '').trim().match(/^([\d.]+)\s*([KkMm]?)/);
+    if (!m) return null;
+    const n = parseFloat(m[1]);
+    if (!Number.isFinite(n)) return null;
+    return Math.round(n * (/k/i.test(m[2]) ? 1e3 : /m/i.test(m[2]) ? 1e6 : 1));
+  }
+
+  function textOf(el) {
+    return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+  }
+
+  /**
+   * A forum's list of threads (XenForo "forum_view" page). One entry per thread: the thread's
+   * own pages are not part of it. Returns null for any other kind of page.
+   */
+  function parseForum(doc, url) {
+    const info = parseForumUrl(url);
+    if (!info) return null;
+    const base = (doc.baseURI && doc.baseURI !== 'about:blank') ? doc.baseURI : url;
+    const rows = Array.from(doc.querySelectorAll('.structItem--thread'));
+    if (!rows.length) return null;
+
+    const threads = [];
+    const seen = new Set();
+    for (const row of rows) {
+      const link = row.querySelector('.structItem-title a[data-tp-primary], .structItem-title a[href*="/threads/"]');
+      if (!link) continue;
+      const t = parseThreadUrl(absolute(link.getAttribute('href'), base));
+      if (!t || seen.has(t.threadId)) continue;
+      seen.add(t.threadId);
+      let lastPage = 1;
+      row.querySelectorAll('.structItem-pageJump a').forEach((a) => {
+        const n = toInt(a.textContent);
+        if (n && n > lastPage) lastPage = n;
+      });
+      const pairs = {};
+      row.querySelectorAll('.structItem-cell--meta dl').forEach((dl) => {
+        pairs[textOf(dl.querySelector('dt')).toLowerCase()] = countOf(textOf(dl.querySelector('dd')));
+      });
+      const started = row.querySelector('.structItem-startDate time');
+      const latest = row.querySelector('.structItem-cell--latest time');
+      const labels = Array.from(row.querySelectorAll('.structItem-title .label'), textOf).filter(Boolean);
+      threads.push({
+        threadId: t.threadId,
+        threadKey: t.host + ':' + t.threadId,
+        url: t.threadUrl,
+        title: textOf(link),
+        prefix: labels.join(' '),
+        starter: row.getAttribute('data-author') || textOf(row.querySelector('.structItem-parts .username')),
+        started: started ? started.getAttribute('datetime') : null,
+        lastPage,
+        replies: pairs.replies != null ? pairs.replies : null,
+        views: pairs.views != null ? pairs.views : null,
+        lastPost: latest ? latest.getAttribute('datetime') : null,
+        lastPoster: textOf(row.querySelector('.structItem-cell--latest .username')),
+        sticky: !!(row.closest('.structItemContainer-group--sticky') || row.querySelector('.structItem-status--sticky')),
+      });
+    }
+    if (!threads.length) return null;
+
+    const titleEl = doc.querySelector('.p-title-value') || doc.querySelector('h1');
+    const forumName = textOf(titleEl) || String(doc.title || '').split('|')[0].trim();
+    const current = doc.querySelector('.pageNav-page--current');
+    const page = toInt(current && current.textContent) || info.urlPage || 1;
+    let lastPage = page;
+    for (const a of doc.querySelectorAll('.pageNav-main a, .pageNav-page a')) {
+      const n = toInt(a.textContent);
+      if (n && n > lastPage) lastPage = n;
+    }
+    let order = '';
+    try {
+      const q = new URL(url).searchParams;
+      order = q.get('order') ? q.get('order') + (q.get('direction') ? ' ' + q.get('direction') : '') : '';
+    } catch (e) { /* plain address */ }
+
+    return {
+      kind: 'xenforo-forum',
+      host: info.host,
+      forumId: info.forumId,
+      forumKey: info.host + ':forum:' + info.forumId,
+      forumUrl: info.forumUrl,
+      forumName,
+      page,
+      lastPage,
+      order,
+      threads,
+    };
+  }
+
+  root.TKParse = { parse, parseThreadUrl, parseForum, parseForumUrl, countOf, plainText, fileUrls };
 })(typeof self !== 'undefined' ? self : this);

@@ -226,12 +226,77 @@ ${toc ? `<h2>Contents (your bookmarks)</h2>${toc}` : ''}
   }
 
   /** The top-level index.html in the folder. */
-  function rootIndexHtml(threads) {
+  function rootIndexHtml(threads, forums) {
+    const forumList = (forums || []).length
+      ? `<h2>Forum indexes</h2><ul>${forums.map((ix) => `<li><a href="${esc(forumDir(ix))}/index.html">${esc(ix.forumName)}</a> <span class="muted">${ix.threads.size} threads</span></li>`).join('')}</ul><h2>Saved threads</h2>`
+      : '';
     const rows = threads.slice().sort((a, b) => (b.lastVisited || 0) - (a.lastVisited || 0)).map((t) =>
       `<tr><td><a href="${esc(threadDir(Object.assign({ threadTitle: t.title }, t)))}/index.html">${esc(t.title || t.threadKey)}</a></td><td>${(t.pages || []).length} of ${t.lastPage || '?'}</td><td>${esc(t.lastVisited ? new Date(t.lastVisited).toISOString().slice(0, 10) : '')}</td></tr>`).join('');
     return htmlDoc('Thread Keeper', `<h1>★ Thread Keeper</h1>
 <p class="muted">Your saved forum threads. Each thread folder has readable pages (<code>pages/</code>), plain text for AI tools (<code>text/</code>), the original pages (<code>originals/</code>), images and attachments (<code>files/</code>), and data to rebuild the library (<code>data/</code>).</p>
-<table><thead><tr><th>Thread</th><th>Pages saved</th><th>Last visited</th></tr></thead><tbody>${rows}</tbody></table>`);
+${forumList}<table><thead><tr><th>Thread</th><th>Pages saved</th><th>Last visited</th></tr></thead><tbody>${rows}</tbody></table>`);
+  }
+
+  /* ---------- forum (subforum) index ---------- */
+
+  /** forums/diyaudio.com/8-pass-labs */
+  function forumDir(ix) {
+    const m = String(ix.forumUrl || '').match(/\/forums\/(?:([^/]+)\.)?\d+\//);
+    const slug = (m && m[1]) || safeName(ix.forumName || '');
+    const id = String(ix.forumKey || '').split(':').pop();
+    return 'forums/' + hostDir(ix.host) + '/' + safeName(id + (slug ? '-' + slug : ''), 90);
+  }
+
+  /** Threads of a forum index, pinned first, then most viewed. */
+  function forumRows(ix, pins) {
+    const pinned = new Set(pins || []);
+    return Array.from(ix.threads.values()).sort((a, b) =>
+      (pinned.has(b.threadKey) - pinned.has(a.threadKey)) || ((b.views || 0) - (a.views || 0)) || ((b.replies || 0) - (a.replies || 0)));
+  }
+
+  function shortCount(n) {
+    if (n == null) return '';
+    if (n >= 1e6) return (n / 1e6).toFixed(n % 1e6 ? 1 : 0).replace(/\.0$/, '') + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(n % 1e3 ? 1 : 0).replace(/\.0$/, '') + 'K';
+    return String(n);
+  }
+
+  /**
+   * One forum's index as a web page that works offline: one line per thread, with a find box.
+   * saved: Map threadKey → saved thread record; bookmarkCounts: Map threadKey → count.
+   * inFolder: links to the saved thread folders (the page lives at forumDir(ix)/index.html).
+   */
+  function forumIndexHtml(ix, saved, bookmarkCounts, pins, inFolder) {
+    const pinned = new Set(pins || []);
+    const rows = forumRows(ix, pins);
+    const lastPage = Math.max(0, ...ix.listPages.map((l) => l.lastPage || 0));
+    const seenPages = new Set(ix.listPages.map((l) => (l.order || '') + '|' + l.page)).size;
+    const up = forumDir(ix).split('/').map(() => '..').join('/');
+    const body = rows.map((t) => {
+      const st = saved.get(t.threadKey);
+      const have = st ? (st.pages || []).length : 0;
+      const local = st && inFolder ? `${up}/${threadDir(Object.assign({ threadTitle: st.title }, st))}/index.html` : null;
+      const bm = bookmarkCounts.get(t.threadKey) || 0;
+      const day = (iso) => (iso ? esc(String(iso).slice(0, 10)) : '');
+      return `<tr data-find="${esc((t.title + ' ' + (t.prefix || '') + ' ' + (t.starter || '')).toLowerCase())}">` +
+        `<td>${pinned.has(t.threadKey) ? '★ ' : ''}${t.prefix ? `<span class="tag">${esc(t.prefix)}</span> ` : ''}<a href="${esc(local || t.url)}">${esc(t.title)}</a>` +
+        `<div class="muted">${esc(t.starter || '')}${t.started ? ' · started ' + day(t.started) : ''}${t.sticky ? ' · sticky' : ''}${local ? ` · <a href="${esc(t.url)}">on the forum</a>` : ''}</div></td>` +
+        `<td>${have ? `${have} of ${Math.max(t.lastPage || 1, st.lastPage || 1)}` : '<span class="muted">none</span>'}${bm ? ` · ${bm} bookmark${bm === 1 ? '' : 's'}` : ''}</td>` +
+        `<td>${esc(shortCount(t.replies))}</td><td>${esc(shortCount(t.views))}</td>` +
+        `<td>${day(t.lastPost)}${t.lastPoster ? `<div class="muted">${esc(t.lastPoster)}</div>` : ''}</td></tr>`;
+    }).join('\n');
+    return htmlDoc(ix.forumName + ' · Thread Keeper index', `<h1>${esc(ix.forumName)}</h1>
+<p class="muted">${rows.length.toLocaleString('en')} threads, one line each, from ${seenPages} list page${seenPages === 1 ? '' : 's'} you visited${lastPage ? ` (the forum's list has ${lastPage.toLocaleString('en')} pages)` : ''}. Counts are as the forum showed them (rounded, e.g. 2K). <a href="${esc(ix.forumUrl)}">Open the forum ↗</a></p>
+<p><input id="find" type="search" placeholder="Find a thread, e.g. M2X" style="width:100%;max-width:420px;padding:6px"></p>
+<table><thead><tr><th>Thread</th><th>Pages saved</th><th>Replies</th><th>Views</th><th>Last post</th></tr></thead><tbody>
+${body}
+</tbody></table>
+<script>
+document.getElementById('find').addEventListener('input', function (e) {
+  var q = e.target.value.toLowerCase().trim();
+  document.querySelectorAll('tbody tr').forEach(function (tr) { tr.hidden = q && tr.getAttribute('data-find').indexOf(q) === -1; });
+});
+</script>`);
   }
 
   const README = `Thread Keeper data folder
@@ -247,6 +312,8 @@ threads/<site>/<thread>/
   originals/        each page as the forum showed it (if "keep a copy of the whole page" is on)
   files/            images and attachments from the posts
   data/             everything Thread Keeper needs to rebuild its library from this folder
+forums/<site>/<forum>/index.html
+                    one line per thread for each subforum whose list pages you visited
 bookmarks.json      all your bookmarks, tags and notes
 
 Thread Keeper only writes pages here when they are new or have changed.
@@ -322,6 +389,7 @@ Thread Keeper only writes pages here when they are new or have changed.
   root.TKFormat = {
     hash8, safeName, threadDir, pageName, filePath, nonThreadPath, esc,
     pageHtml, pageMarkdown, postMarkdown, threadIndexHtml, rootIndexHtml, README, cleanPostHtml,
+    forumDir, forumRows, forumIndexHtml, shortCount,
     AI_TARGETS, aiExport,
   };
 })(typeof self !== 'undefined' ? self : this);

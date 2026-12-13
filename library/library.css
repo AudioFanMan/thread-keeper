@@ -153,3 +153,12 @@ dialog small { font-weight: 400; color: var(--muted); }
 .ask-steps { max-width: 760px; }
 .missing { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .missing-msg { font-size: 13px; }
+
+/* Forum indexes */
+.forum-table { width: 100%; border-collapse: collapse; background: #fff; }
+.forum-table th, .forum-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e3e8ed; vertical-align: top; }
+.forum-table td.num { text-align: right; white-space: nowrap; }
+.forum-table tr.pinned { background: #fffbe6; }
+.forum-table .pin { border: 0; background: none; font-size: 18px; cursor: pointer; color: #9aa5b1; padding: 0 4px; }
+.forum-table .pin.on { color: #d49b00; }
+#forum-find { min-width: 240px; }

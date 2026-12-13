@@ -227,10 +227,14 @@
     if (snapshot) enqueue(settings, F.nonThreadPath(url), snapshot, 'text/html');
   }
 
+  function rootIndexChanged(settings) {
+    enqueue(settings, 'index.html', async () => F.rootIndexHtml(await root.TKDB.getAll('threads'), await root.TKDB.forumIndexes()), 'text/html');
+  }
+
   /** Index files for a thread and for the whole folder; small, rewritten when something changes. */
   function threadChanged(settings, threadKey) {
     if (!target(settings)) return;
-    enqueue(settings, 'index.html', async () => F.rootIndexHtml(await root.TKDB.getAll('threads')), 'text/html');
+    rootIndexChanged(settings);
     enqueue(settings, 'README.txt', F.README, 'text/plain');
     if (!threadKey) return;
     root.TKDB.get('threads', threadKey).then((t) => {
@@ -239,6 +243,25 @@
       enqueue(settings, `${dir}/index.html`, async () => F.threadIndexHtml(t, await root.TKDB.getAll('bookmarks', 'threadKey', threadKey)), 'text/html');
       enqueue(settings, `${dir}/thread.json`, JSON.stringify(t, null, 1), 'application/json');
     });
+    forumsChanged(settings, threadKey).catch(() => {});
+  }
+
+  /** Rewrite forum index pages: all of them, or only those that list this thread. */
+  async function forumsChanged(settings, onlyThreadKey) {
+    if (!target(settings)) return;
+    const indexes = await root.TKDB.forumIndexes();
+    if (!onlyThreadKey && indexes.length) rootIndexChanged(settings);
+    for (const ix of indexes) {
+      if (onlyThreadKey && !Array.from(ix.threads.values()).some((t) => t.threadKey === onlyThreadKey)) continue;
+      enqueue(settings, F.forumDir(ix) + '/index.html', async () => {
+        const fresh = (await root.TKDB.forumIndexes()).find((x) => x.forumKey === ix.forumKey) || ix;
+        const saved = new Map((await root.TKDB.getAll('threads')).map((t) => [t.threadKey, t]));
+        const counts = new Map();
+        (await root.TKDB.getAll('bookmarks')).forEach((b) => counts.set(b.threadKey, (counts.get(b.threadKey) || 0) + 1));
+        const { forumPins } = await browser.storage.local.get('forumPins');
+        return F.forumIndexHtml(fresh, saved, counts, forumPins || [], true);
+      }, 'text/html');
+    }
   }
 
   function bookmarksChanged(settings, threadKey) {
@@ -280,6 +303,7 @@
     }
     bookmarksChanged(settings, null);
     threadChanged(settings, null);
+    await forumsChanged(settings, null);
   }
 
   /** Rebuild the library from a helper folder (after a reinstall, or on another computer). */
@@ -336,7 +360,7 @@
   }
 
   root.TKFolder = {
-    pageSaved, pageFilesSettled, otherPageSaved, threadChanged, bookmarksChanged, fileSaved, writeAll, rebuildFromFolder,
+    pageSaved, pageFilesSettled, otherPageSaved, threadChanged, bookmarksChanged, forumsChanged, fileSaved, writeAll, rebuildFromFolder,
     status, helper, target,
   };
 })(typeof self !== 'undefined' ? self : this);
