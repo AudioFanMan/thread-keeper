@@ -111,6 +111,15 @@
           <option value="title">Title A–Z</option>
         </select></label>
         <label class="check"><input type="checkbox" id="forum-saved"> Only threads I've saved</label>
+      </div>
+      <div class="toolbar">
+        <label class="inline-num">At least <input type="number" id="forum-min-replies" min="0" step="100" placeholder="0"> replies</label>
+        <span class="muted">or</span>
+        <label class="inline-num">at least <input type="number" id="forum-min-views" min="0" step="10000" placeholder="0"> views</label>
+        <label>Started by <select id="forum-starter"><option value="">Anyone</option></select></label>
+      </div>
+      <div class="toolbar">
+        <button id="forum-ask" type="button" class="primary">Ask an AI about these threads →</button>
         <button id="forum-download" type="button">Download as web page</button>
       </div>
       <p id="forum-summary" class="muted"></p>
@@ -161,6 +170,11 @@
           </div>
           <label class="check"><input type="radio" name="ask-scope" value="search"> The posts my last search found</label>
           <div class="ask-sub" data-for="search"><span id="ask-search-info" class="muted"></span></div>
+          <label class="check"><input type="radio" name="ask-scope" value="forum"> A forum index (the list of threads in a subforum, for a table of contents)</label>
+          <div class="ask-sub" data-for="forum">
+            <span id="ask-forum-info" class="muted"></span>
+            <label class="check"><input type="checkbox" id="ask-forum-posts"> Also include the posts I've saved from these threads</label>
+          </div>
         </fieldset>
         <fieldset>
           <legend>2. Which AI</legend>

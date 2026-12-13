@@ -38,7 +38,7 @@ const THREADS = {
   big: { id: '900002', slug: 'big-class-a-build', title: 'Big class A build', by: 'BuilderA', started: '2010-01-02T10:00:00-0500', pages: 900, replies: '18K', views: '6.2M', latest: '2026-12-10T08:00:00-0500', last: 'Reader2' },
   m2x: { id: '900003', slug: 'm2x-amplifier', title: 'M2X amplifier', by: 'BuilderB', started: '2016-03-04T12:00:00-0500', pages: 160, replies: '3.2K', views: '1.1M', latest: '2026-12-01T09:30:00-0500', last: 'Reader3', prefix: 'Amp' },
   sample: { id: '12345', slug: 'sample-speaker-build-thread', title: 'Sample Speaker Build Thread', by: 'SampleBuilder', started: '2019-05-05T05:05:05-0400', pages: 41, replies: '800', views: '95K', latest: '2026-10-10T10:10:10-0400', last: 'Reader4' },
-  small: { id: '900005', slug: 'small-question', title: 'Small question about bias', by: 'NewUser', started: '2025-02-02T02:02:02-0500', pages: 1, replies: '4', views: '312', latest: '2025-02-03T02:02:02-0500', last: 'Reader5' },
+  small: { id: '900005', slug: 'small-question', title: 'Small question about bias', by: 'BuilderB', started: '2025-02-02T02:02:02-0500', pages: 1, replies: '4', views: '312', latest: '2025-02-03T02:02:02-0500', last: 'Reader5' },
 };
 
 /** List page 1 has a sticky and three threads; page 2 repeats one (the list shifted) and adds one. */
@@ -53,6 +53,11 @@ function forumPage(page) {
 <meta property="og:title" content="Amps">
 </head>
 <body data-template="forum_view">
+<ul class="p-breadcrumbs" itemscope itemtype="https://schema.org/BreadcrumbList">
+  <li itemprop="itemListElement"><a href="https://www.diyaudio.com/" itemprop="item"><span itemprop="name">Home</span></a></li>
+  <li itemprop="itemListElement"><a href="${BASE}/forums/-/list#amplifiers.21" itemprop="item"><span itemprop="name">Amplifiers</span></a></li>
+  <li itemprop="itemListElement"><span itemprop="name">Amps</span></li>
+</ul>
 <div class="p-title"><h1 class="p-title-value">Amps</h1></div>
 <nav class="pageNavWrapper"><div class="pageNav"><ul class="pageNav-main">
   <li class="pageNav-page${page === 1 ? ' pageNav-page--current' : ''}"><a href="${BASE}/forums/amps.8/">1</a></li>

@@ -386,10 +386,50 @@ Thread Keeper only writes pages here when they are new or have changed.
     });
   }
 
+  /**
+   * A forum index for an AI: one entry per thread, so it can build a table of contents.
+   * rows: the threads (already filtered); saved: Map threadKey → saved thread; filters: plain words.
+   */
+  function forumAiIndex({ target, ix, rows, saved, filters, question }) {
+    const isClaude = target === 'claude';
+    const where = (ix.section ? ix.section + ' › ' : '') + ix.forumName;
+    const day = (iso) => (iso ? String(iso).slice(0, 10) : '');
+    const intro = [
+      `Below is a list of discussion threads from the “${where}” section of an online forum (${ix.forumUrl}).`,
+      `There are ${rows.length} threads${filters ? ' (' + filters + ')' : ''}. Each has its title, who started it and when, how many replies and views it has (rounded by the forum, e.g. 2K), how many pages long it is, when it last had a post, and its link.`,
+      'Use the titles and figures to organise the threads. Don\'t invent threads that are not in the list, and always give each thread\'s link.',
+      '',
+    ].join('\n');
+    const line = (t) => {
+      const st = saved.get(t.threadKey);
+      const have = st ? (st.pages || []).length : 0;
+      return { t, have };
+    };
+    let body;
+    if (isClaude) {
+      body = '<threads forum="' + esc(where) + '">\n' + rows.map((t) => {
+        const { have } = line(t);
+        const a = [`title="${esc(t.title)}"`, `started_by="${esc(t.starter || '')}"`, `started="${day(t.started)}"`,
+          `replies="${t.replies == null ? '' : t.replies}"`, `views="${t.views == null ? '' : t.views}"`, `pages="${t.lastPage || 1}"`,
+          `last_post="${day(t.lastPost)}"`, `url="${esc(t.url)}"`];
+        if (t.prefix) a.push(`label="${esc(t.prefix)}"`);
+        if (t.sticky) a.push('sticky="yes"');
+        if (have) a.push(`pages_i_saved="${have}"`);
+        return `<thread ${a.join(' ')}/>`;
+      }).join('\n') + '\n</threads>';
+    } else {
+      body = `# ${where}: ${rows.length} threads\n\n| Thread | Started by | Started | Replies | Views | Pages | Last post |\n|---|---|---|---|---|---|---|\n` +
+        rows.map((t) => `| [${String(t.title).replace(/\|/g, '/')}](${t.url})${t.prefix ? ' (' + t.prefix + ')' : ''}${t.sticky ? ' (sticky)' : ''} | ${t.starter || ''} | ${day(t.started)} | ${t.replies == null ? '' : t.replies} | ${t.views == null ? '' : t.views} | ${t.lastPage || 1} | ${day(t.lastPost)} |`).join('\n');
+    }
+    const q = question ? question.trim() : '';
+    const text = [intro, body, q ? (isClaude ? `\n<question>\n${q}\n</question>` : `\n---\n\nQuestion: ${q}`) : ''].filter(Boolean).join('\n');
+    return { name: safeName(ix.forumName + ' index', 50) + '-for-' + target + '.md', text, words: (text.match(/\S+/g) || []).length };
+  }
+
   root.TKFormat = {
     hash8, safeName, threadDir, pageName, filePath, nonThreadPath, esc,
     pageHtml, pageMarkdown, postMarkdown, threadIndexHtml, rootIndexHtml, README, cleanPostHtml,
     forumDir, forumRows, forumIndexHtml, shortCount,
-    AI_TARGETS, aiExport,
+    AI_TARGETS, aiExport, forumAiIndex,
   };
 })(typeof self !== 'undefined' ? self : this);

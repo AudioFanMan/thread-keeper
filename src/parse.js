@@ -290,6 +290,9 @@
       const n = toInt(a.textContent);
       if (n && n > lastPage) lastPage = n;
     }
+    // Where the forum sits, from the breadcrumb (Home › Amplifiers › Pass Labs): "Amplifiers"
+    const crumbs = Array.from(doc.querySelectorAll('.p-breadcrumbs:not(.p-breadcrumbs--bottom) [itemprop="name"]'), textOf)
+      .filter((c) => c && !/^(home|forums)$/i.test(c) && c !== forumName);
     let order = '';
     try {
       const q = new URL(url).searchParams;
@@ -303,6 +306,7 @@
       forumKey: info.host + ':forum:' + info.forumId,
       forumUrl: info.forumUrl,
       forumName,
+      section: crumbs.join(' › '),
       page,
       lastPage,
       order,

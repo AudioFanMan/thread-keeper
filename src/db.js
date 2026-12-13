@@ -182,7 +182,7 @@
     if (!f || !f.forumKey || !Array.isArray(f.threads)) return null;
     const keep = ['threadId', 'threadKey', 'url', 'title', 'prefix', 'starter', 'started', 'lastPage', 'replies', 'views', 'lastPost', 'lastPoster', 'sticky'];
     return {
-      forumKey: f.forumKey, forumId: f.forumId, forumUrl: f.forumUrl, forumName: f.forumName, host: f.host,
+      forumKey: f.forumKey, forumId: f.forumId, forumUrl: f.forumUrl, forumName: f.forumName, section: f.section || '', host: f.host,
       page: f.page, lastPage: f.lastPage, order: f.order || '',
       threads: f.threads.map((t) => Object.fromEntries(keep.map((k) => [k, t[k] === undefined ? null : t[k]]))),
     };
@@ -204,6 +204,7 @@
         byKey.set(f.forumKey, ix);
       }
       ix.forumName = f.forumName || ix.forumName;
+      ix.section = f.section || ix.section || '';
       ix.listPages.push({ url: p.url, page: f.page, lastPage: f.lastPage, order: f.order, savedAt: p.savedAt });
       f.threads.forEach((t, i) => {
         const old = ix.threads.get(t.threadId);
@@ -228,7 +229,7 @@
       threadKey: parsed ? parsed.threadKey : null,
       forumKey: forum ? forum.forumKey : null,
       forum,
-      forumChecked: true,
+      forumChecked: 2, // 2: read with the breadcrumb (version 0.2.5)
       page: parsed ? parsed.page : null,
       postCount: parsed ? parsed.posts.length : 0,
       size: snapshot ? snapshot.length : 0,

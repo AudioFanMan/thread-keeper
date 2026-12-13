@@ -434,7 +434,7 @@ let forumState = { indexes: [], key: null, pins: [] };
 
 /** Older saved copies of forum list pages (saved before Thread Keeper read them): read their threads now. */
 async function scanOldForumPages() {
-  const todo = (await TKDB.getAll('pages')).filter((p) => !p.forumChecked && !p.threadKey && p.hasSnapshot && /\/forums\//.test(p.url));
+  const todo = (await TKDB.getAll('pages')).filter((p) => !p.forumChecked !== 2 && !p.threadKey && p.hasSnapshot && /\/forums\//.test(p.url));
   let found = 0;
   for (const p of todo) {
     let forum = null;
@@ -442,7 +442,7 @@ async function scanOldForumPages() {
       const snap = await TKDB.get('snapshots', p.url);
       if (snap) forum = TKDB.forumRecord(TKParse.parseForum(new DOMParser().parseFromString(snap.html, 'text/html'), p.url));
     } catch (e) { forum = null; }
-    const rec = Object.assign({}, p, { forumChecked: true });
+    const rec = Object.assign({}, p, { forumChecked: 2 });
     if (forum) {
       Object.assign(rec, { forum, forumKey: forum.forumKey, title: forum.forumName + (forum.page > 1 ? ' · list page ' + forum.page : '') });
       found++;
@@ -451,6 +451,16 @@ async function scanOldForumPages() {
   }
   if (found) browser.runtime.sendMessage({ type: 'forumsChanged' }).catch(() => {});
   return found;
+}
+
+async function loadForums() {
+  await scanOldForumPages();
+  forumState.indexes = (await TKDB.forumIndexes()).sort((a, b) => b.threads.size - a.threads.size);
+  forumState.pins = (await browser.storage.local.get('forumPins')).forumPins || [];
+  if (!currentForum()) {
+    forumState.key = (forumState.indexes[0] || {}).forumKey || null;
+    fillStarters(currentForum());
+  }
 }
 
 async function renderForums(key) {
@@ -463,7 +473,55 @@ async function renderForums(key) {
   $('#forum-pick-label').hidden = forumState.indexes.length < 2;
   forumState.key = forumState.indexes.some((ix) => ix.forumKey === key) ? key : (forumState.indexes[0] || {}).forumKey || null;
   pick.value = forumState.key || '';
+  fillStarters(currentForum());
   drawForum();
+}
+
+/** The threads of a forum index that pass the Forums page's filters, sorted as chosen there. */
+function forumFiltered(ix) {
+  const find = $('#forum-find').value.trim().toLowerCase();
+  const onlySaved = $('#forum-saved').checked;
+  const minReplies = parseInt($('#forum-min-replies').value, 10) || 0;
+  const minViews = parseInt($('#forum-min-views').value, 10) || 0;
+  const starter = $('#forum-starter').value;
+  const pins = new Set(forumState.pins);
+  const time = (iso) => (iso ? Date.parse(iso) || 0 : 0);
+  const by = {
+    views: (a, b) => (b.views || 0) - (a.views || 0) || (b.replies || 0) - (a.replies || 0),
+    replies: (a, b) => (b.replies || 0) - (a.replies || 0),
+    latest: (a, b) => time(b.lastPost) - time(a.lastPost),
+    started: (a, b) => time(b.started) - time(a.started),
+    title: (a, b) => a.title.localeCompare(b.title),
+  }[$('#forum-sort').value] || (() => 0);
+  // "More than X replies or Y views": a thread passes if it reaches either number that was given.
+  const big = (t) => (!minReplies && !minViews)
+    || (minReplies && (t.replies || 0) >= minReplies) || (minViews && (t.views || 0) >= minViews);
+  const all = Array.from(ix.threads.values());
+  const rows = all
+    .filter((t) => !find || (t.title + ' ' + (t.prefix || '') + ' ' + (t.starter || '')).toLowerCase().includes(find))
+    .filter((t) => !onlySaved || state.threads.has(t.threadKey))
+    .filter(big)
+    .filter((t) => !starter || t.starter === starter)
+    .sort((a, b) => (pins.has(b.threadKey) - pins.has(a.threadKey)) || by(a, b));
+  const words = [];
+  if (find) words.push(`whose title has “${find}”`);
+  if (minReplies && minViews) words.push(`with at least ${minReplies.toLocaleString('en')} replies or ${minViews.toLocaleString('en')} views`);
+  else if (minReplies) words.push(`with at least ${minReplies.toLocaleString('en')} replies`);
+  else if (minViews) words.push(`with at least ${minViews.toLocaleString('en')} views`);
+  if (starter) words.push(`started by ${starter}`);
+  if (onlySaved) words.push('that I have saved');
+  return { rows, all, filtered: words.length > 0, words: words.length ? 'threads ' + words.join(', ') : '' };
+}
+
+function fillStarters(ix) {
+  const sel = $('#forum-starter');
+  const keep = sel.value;
+  const counts = new Map();
+  if (ix) ix.threads.forEach((t) => { if (t.starter) counts.set(t.starter, (counts.get(t.starter) || 0) + 1); });
+  sel.replaceChildren(el('option', { value: '' }, 'Anyone'),
+    ...Array.from(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([name, n]) => el('option', { value: name }, `${name} (${n})`)));
+  sel.value = counts.has(keep) ? keep : '';
 }
 
 function currentForum() {
@@ -480,32 +538,18 @@ function drawForum() {
       'No forum index yet. With Thread Keeper on, open a subforum’s list of threads on diyAudio (for example Pass Labs, sorted by views) and page through it: every list page you open adds its threads here, one line each.')));
     return;
   }
-  const find = $('#forum-find').value.trim().toLowerCase();
-  const onlySaved = $('#forum-saved').checked;
-  const sort = $('#forum-sort').value;
+  const { rows, all, filtered } = forumFiltered(ix);
   const pins = new Set(forumState.pins);
   const bm = new Map();
   state.bookmarks.forEach((b) => bm.set(b.threadKey, (bm.get(b.threadKey) || 0) + 1));
-  const time = (iso) => (iso ? Date.parse(iso) || 0 : 0);
-  const by = {
-    views: (a, b) => (b.views || 0) - (a.views || 0) || (b.replies || 0) - (a.replies || 0),
-    replies: (a, b) => (b.replies || 0) - (a.replies || 0),
-    latest: (a, b) => time(b.lastPost) - time(a.lastPost),
-    started: (a, b) => time(b.started) - time(a.started),
-    title: (a, b) => a.title.localeCompare(b.title),
-  }[sort];
-  const all = Array.from(ix.threads.values());
-  const rows = all
-    .filter((t) => !find || (t.title + ' ' + (t.prefix || '') + ' ' + (t.starter || '')).toLowerCase().includes(find))
-    .filter((t) => !onlySaved || state.threads.has(t.threadKey))
-    .sort((a, b) => (pins.has(b.threadKey) - pins.has(a.threadKey)) || by(a, b));
 
   const lastList = Math.max(0, ...ix.listPages.map((l) => l.lastPage || 0));
   const seen = new Set(ix.listPages.map((l) => (l.order || '') + '|' + l.page)).size;
   $('#forum-summary').replaceChildren(
+    ix.section ? ix.section + ' › ' + ix.forumName + ': ' : '',
     `${all.length.toLocaleString()} threads from ${seen} list page${seen === 1 ? '' : 's'} you've opened`,
     lastList ? ` (the forum's list has ${lastList.toLocaleString()} pages; open more to add their threads)` : '',
-    find || onlySaved ? ` · showing ${rows.length.toLocaleString()}` : '',
+    filtered ? ` · showing ${rows.length.toLocaleString()}` : '',
     ' · ',
     el('a', { href: ix.forumUrl, target: '_blank', rel: 'noopener' }, 'Open the forum ↗'));
 
@@ -917,7 +961,7 @@ async function route() {
     case 'pages': await renderPages(); break;
     case 'snapshot': await renderSnapshot(decodeURIComponent(rest.join('/'))); break;
     case 'settings': await renderSettings(); break;
-    case 'ask': renderAsk(rest[0] ? decodeURIComponent(rest[0]) : null); break;
+    case 'ask': await loadForums(); renderAsk(rest[0] ? decodeURIComponent(rest[0]) : null); break;
     case 'welcome': window.scrollTo(0, 0); break;
     default:
       fillThreadSelect($('#f-thread'), { all: 'All threads' });
@@ -993,6 +1037,30 @@ function askTargetChanged() {
   if (h.link) tip.append(el('a', { href: h.link[1], target: '_blank', rel: 'noopener' }, h.link[0]));
 }
 
+/** A suggested request for a forum index; names Nelson Pass (or the busiest starter) for their own list. */
+function forumQuestion() {
+  const ix = currentForum();
+  if (!ix) return '';
+  const counts = new Map();
+  ix.threads.forEach((t) => { if (t.starter) counts.set(t.starter, (counts.get(t.starter) || 0) + 1); });
+  const chosen = $('#forum-starter').value;
+  const who = chosen || (counts.has('Nelson Pass') ? 'Nelson Pass' : '');
+  return 'Make a table of contents for these threads: group them by topic (for example by amplifier or project), with each thread’s link, who started it, and its replies and views. '
+    + 'Within each group, put the most active threads first. Then add an alphabetical index of the threads.'
+    + (who && !chosen ? ` Also add a separate list of all the threads started by ${who}.` : '');
+}
+
+function askForumInfo() {
+  const ix = currentForum();
+  if (!ix) {
+    $('#ask-forum-info').textContent = 'No forum index yet: open a subforum’s list of threads on the forum first (see the Forums tab).';
+    return;
+  }
+  const { rows, words } = forumFiltered(ix);
+  const saved = rows.filter((t) => state.threads.has(t.threadKey)).length;
+  $('#ask-forum-info').textContent = `${rows.length.toLocaleString()} threads from ${ix.forumName}${words ? ' (' + words + ')' : ''}; ${saved} of them have saved pages. Change the list on the Forums tab.`;
+}
+
 function renderAsk(threadKey) {
   fillThreadSelect($('#ask-thread'));
   // Only threads with saved pages can be exported whole
@@ -1011,6 +1079,12 @@ function renderAsk(threadKey) {
   $('#ask-search-info').textContent = state.results.length
     ? `${state.results.length.toLocaleString()} posts${q ? ` found for “${q}”` : ''}. Change them on the Search page.`
     : 'Search first (on the Search page), then come back here.';
+  askForumInfo();
+  if (state.askForum) {
+    state.askForum = false;
+    $('input[name="ask-scope"][value="forum"]').checked = true;
+    if (!$('#ask-question').value.trim()) $('#ask-question').value = forumQuestion();
+  }
   if (!$('#ask-target-tip').textContent) askTargetChanged();
   askShowScope();
   askThreadInfo();
@@ -1056,6 +1130,23 @@ async function askCollect() {
     const title = key ? 'Bookmarks in ' + threadTitle(key) : 'My bookmarked posts';
     return { title, scope: `posts I bookmarked${tag ? ` with the tag “${tag}”` : ''}${key ? ` in the thread “${threadTitle(key)}”` : ''}`, posts };
   }
+  if (scope === 'forum') {
+    const ix = currentForum();
+    if (!ix) throw new Error('No forum index yet: open a subforum’s list of threads on the forum first.');
+    const { rows, words } = forumFiltered(ix);
+    if (!rows.length) throw new Error('No threads match the filters on the Forums tab.');
+    const posts = [];
+    if ($('#ask-forum-posts').checked) {
+      for (const t of rows) {
+        const st = state.threads.get(t.threadKey);
+        for (const page of ((st && st.pages) || []).slice().sort((a, b) => a - b)) posts.push(...await TKDB.postsOnPage(t.threadKey, page));
+      }
+    }
+    return {
+      title: ix.forumName, posts, scope: `saved posts from threads in the “${ix.forumName}” forum`,
+      index: { ix, rows, filters: words },
+    };
+  }
   if (!state.results.length) throw new Error('Search first, on the Search page.');
   const posts = [];
   for (const r of state.results) {
@@ -1080,18 +1171,28 @@ async function makeAskFiles() {
     return;
   }
   const target = askTarget();
-  const parts = TKFormat.aiExport({
-    target,
-    title: picked.title,
-    scope: picked.scope,
-    posts: picked.posts,
-    bookmarks: state.bookmarks,
-    question: $('#ask-question').value,
-    wordsPerPart: Math.max(1000, parseInt($('#ask-words').value, 10) || AI_HELP[target].words),
-  });
+  const parts = [];
+  if (picked.index) {
+    parts.push(TKFormat.forumAiIndex({
+      target, ix: picked.index.ix, rows: picked.index.rows, saved: state.threads, filters: picked.index.filters,
+      question: picked.posts.length ? '' : $('#ask-question').value,
+    }));
+  }
+  if (!picked.index || picked.posts.length) {
+    parts.push(...TKFormat.aiExport({
+      target,
+      title: picked.title,
+      scope: picked.scope,
+      posts: picked.posts,
+      bookmarks: state.bookmarks,
+      question: $('#ask-question').value,
+      wordsPerPart: Math.max(1000, parseInt($('#ask-words').value, 10) || AI_HELP[target].words),
+    }));
+  }
   const words = parts.reduce((n, p) => n + p.words, 0);
   const who = TKFormat.AI_TARGETS[target].label;
-  msg.textContent = `${picked.posts.length.toLocaleString()} posts, about ${words.toLocaleString()} words, in ${parts.length} file${parts.length > 1 ? 's' : ''} for ${who}.`;
+  msg.textContent = (picked.index ? `${picked.index.rows.length.toLocaleString()} thread${picked.index.rows.length === 1 ? '' : 's'}${picked.posts.length ? ' and ' : ''}` : '')
+    + (picked.index && !picked.posts.length ? '' : `${picked.posts.length.toLocaleString()} posts`) + `, about ${words.toLocaleString()} words, in ${parts.length} file${parts.length > 1 ? 's' : ''} for ${who}.`;
   const list = el('ol', { class: 'ask-parts' });
   for (const part of parts) {
     const status = el('span', { class: 'muted' });
@@ -1131,6 +1232,9 @@ function wire() {
   $('#more').addEventListener('click', showMoreResults);
 
   $('#forum-pick').addEventListener('change', (e) => { location.hash = '#forums/' + encodeURIComponent(e.target.value); });
+  ['#forum-min-replies', '#forum-min-views'].forEach((id) => $(id).addEventListener('input', drawForum));
+  $('#forum-starter').addEventListener('change', drawForum);
+  $('#forum-ask').addEventListener('click', () => { state.askForum = true; location.hash = '#ask'; });
   $('#forum-find').addEventListener('input', drawForum);
   $('#forum-sort').addEventListener('change', drawForum);
   $('#forum-saved').addEventListener('change', drawForum);
