@@ -18,6 +18,7 @@
       <a href="#pages" data-view="pages">Saved pages</a>
       <a href="#settings" data-view="settings">Settings</a>
       <a href="#welcome" data-view="welcome">Help</a>
+      <a href="#about" data-view="about">About</a>
     </nav>
     <div id="totals" class="totals"></div>
   </header>
@@ -59,10 +60,27 @@
           <dd>Turn a thread, your bookmarks or a search into a file for Claude, ChatGPT, Gemini or another AI, then ask it questions about posts it can't read on the forum.</dd>
           <dt><a href="#pages">Saved pages</a></dt>
           <dd>The full saved copy of every page, newest first.</dd>
+          <dt><a href="#about">About</a></dt>
+          <dd>Which version you have, and a button to install a newer one when there is one.</dd>
           <dt><a href="#settings">Settings</a></dt>
           <dd>Which sites to save, how much to keep, where to keep your library as ordinary files (a <strong>data folder</strong>), and backup or sharing of your bookmarks.</dd>
         </dl>
         <p><a class="go" href="#threads">Go to your threads →</a></p>
+      </div>
+    </section>
+
+    <!-- About -->
+    <section id="view-about" class="view">
+      <div class="about">
+        <h1>★ Thread Keeper</h1>
+        <p>You have <strong>version <span id="about-version"></span></strong>.</p>
+        <div id="about-update" class="about-box"></div>
+        <dl class="about-facts">
+          <dt>Made by</dt><dd>AudioFanMan</dd>
+          <dt>Licence</dt><dd>MIT (free to use and share)</dd>
+          <dt>Project page</dt><dd><a href="https://github.com/AudioFanMan/thread-keeper" target="_blank" rel="noopener">github.com/AudioFanMan/thread-keeper</a></dd>
+        </dl>
+        <p class="muted">Checking for updates sends one request to GitHub, only when you open this tab. Nothing about you or your library is sent.</p>
       </div>
     </section>
 

@@ -19,6 +19,12 @@
         return undefined;
       },
       getURL: (p) => location.origin + '/' + p,
+      getManifest() {
+        const x = new XMLHttpRequest();
+        x.open('GET', location.origin + '/__ext/manifest.json', false);
+        x.send();
+        return JSON.parse(x.responseText);
+      },
       // Native messaging: the test runner bridges window.__tkNative to the real helper program.
       connectNative() {
         const onMsg = [], onDisc = [];
@@ -50,7 +56,7 @@
     },
     tabs: {
       query: async () => [{ id: 1 }],
-      create: () => {},
+      create: (o) => { (window.__tkTabsCreated = window.__tkTabsCreated || []).push(o.url); },
       update: async () => {},
       // The page under test plays tab 1: messages to it reach its content script's listeners.
       async sendMessage(tabId, msg) {

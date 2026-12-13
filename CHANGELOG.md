@@ -2,6 +2,12 @@
 
 Each release's notes come from its section below. The text after the version number is the release title.
 
+## 0.2.6: About tab with update check
+
+- New **About** tab in the library, after Help. It shows the version you have and checks GitHub for a newer one.
+- If there is a newer version, it says what's new and has an **Install** button: Firefox asks you to confirm, and your library stays as it is. Otherwise it says you're up to date.
+- The check is one request to GitHub, made only when you open the About tab. Nothing about you or your library is sent.
+
 ## 0.2.5: give a forum's list of threads to an AI
 
 - New button in the Forums tab: **Ask an AI about these threads**. It makes a file holding the forum's name and, for each thread, one line: title, who started it, replies, views and link. Nothing else goes in. Give it to Claude, ChatGPT or Gemini to make a table of contents.

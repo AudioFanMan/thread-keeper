@@ -375,6 +375,39 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   await lib.goto(LIB + '#pages');
   await lib.waitForSelector('#pages-body tr');
   check('saved pages: list page links to its forum index', (await lib.locator('#pages-body a', { hasText: 'Forum index' }).count()) >= 2);
+
+  /* ---- 4c. About: version and update check ---- */
+  const myVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8')).version;
+  let gh = { status: 200, body: { tag_name: 'v9.9.9', name: 'Thread Keeper 9.9.9: a test release', html_url: 'https://github.com/AudioFanMan/thread-keeper/releases/tag/v9.9.9',
+    assets: [{ name: 'thread-keeper-helper-windows.zip', browser_download_url: 'https://github.com/x/helper.zip' }, { name: 'thread-keeper-9.9.9.xpi', browser_download_url: 'https://github.com/AudioFanMan/thread-keeper/releases/download/v9.9.9/thread-keeper-9.9.9.xpi' }] } };
+  const ghAsked = [];
+  await lib.route('https://api.github.com/**', (route) => {
+    ghAsked.push({ url: route.request().url(), cookie: route.request().headers().cookie || '' });
+    route.fulfill({ status: gh.status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(gh.body) });
+  });
+  await lib.goto(LIB + '#about');
+  await lib.waitForSelector('#about-update.avail');
+  check('about: About is the last tab', (await lib.$$eval('.top nav a', (a) => a.map((x) => x.textContent))).pop() === 'About');
+  check('about: shows the installed version', (await lib.textContent('#about-version')) === myVersion);
+  check('about: newer version offered', (await lib.textContent('#about-update')).includes('Version 9.9.9 is available.') && (await lib.textContent('#about-update')).includes('What’s new: a test release'));
+  await lib.click('#about-update button');
+  check('about: install button opens the add-on file', (await lib.evaluate(() => window.__tkTabsCreated || [])).pop() === 'https://github.com/AudioFanMan/thread-keeper/releases/download/v9.9.9/thread-keeper-9.9.9.xpi');
+  check('about: asks GitHub only for the latest release, with nothing about the user', ghAsked.length === 1 && ghAsked[0].url === 'https://api.github.com/repos/AudioFanMan/thread-keeper/releases/latest' && !ghAsked[0].cookie, ghAsked);
+  if (SHOTS) await lib.screenshot({ path: path.join(SHOTS, '3c-library-about.png') });
+  gh = { status: 200, body: Object.assign({}, gh.body, { tag_name: 'v' + myVersion }) };
+  await lib.reload();
+  await lib.waitForSelector('#about-update.ok');
+  check('about: up to date', (await lib.textContent('#about-update')).includes('You’re up to date'));
+  gh = { status: 200, body: Object.assign({}, gh.body, { tag_name: 'v0.0.1' }) };
+  await lib.reload();
+  await lib.waitForSelector('#about-update.ok');
+  check('about: an older release on GitHub is not offered', !(await lib.textContent('#about-update')).includes('available'));
+  gh = { status: 503, body: {} };
+  await lib.reload();
+  await lib.waitForSelector('#about-update.warn');
+  check('about: GitHub unreachable says so and links the releases page', (await lib.textContent('#about-update')).includes('Couldn’t check') && (await lib.getAttribute('#about-update a', 'href')) === 'https://github.com/AudioFanMan/thread-keeper/releases');
+  check('about: version numbers compare as numbers', (await lib.evaluate(() => [compareVersions('0.2.10', '0.2.9'), compareVersions('v0.2.5', '0.2.5'), compareVersions('0.3', '0.2.99'), compareVersions('0.2.4', '0.2.5')])).join() === '1,0,1,-1');
+  await lib.unroute('https://api.github.com/**');
   await fp.close();
 
   await lib.goto(LIB + '#reader/' + encodeURIComponent('www.diyaudio.com:12345') + '/3/1000042');

@@ -561,6 +561,60 @@ function downloadForum() {
   download(safeName(ix.forumName + ' index') + '.html', TKFormat.forumIndexHtml(ix, state.threads, bm, forumState.pins, false), 'text/html');
 }
 
+/* ---------- about and updates ---------- */
+
+const RELEASES_API = 'https://api.github.com/repos/AudioFanMan/thread-keeper/releases/latest';
+const RELEASES_PAGE = 'https://github.com/AudioFanMan/thread-keeper/releases';
+
+/** -1, 0 or 1: compares version numbers such as "0.2.5" and "0.2.10". */
+function compareVersions(a, b) {
+  const pa = String(a).replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0) ? 1 : -1;
+  }
+  return 0;
+}
+
+async function renderAbout() {
+  const mine = browser.runtime.getManifest().version;
+  $('#about-version').textContent = mine;
+  const box = $('#about-update');
+  box.className = 'about-box';
+  box.replaceChildren(el('span', { class: 'muted' }, 'Checking for a newer version…'));
+  let rel;
+  try {
+    const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store', credentials: 'omit' });
+    if (!res.ok) throw new Error('GitHub answered ' + res.status);
+    rel = await res.json();
+  } catch (e) {
+    box.classList.add('warn');
+    box.replaceChildren(
+      el('strong', {}, 'Couldn’t check for updates right now.'), ' ',
+      el('span', { class: 'muted' }, 'GitHub can’t be reached (are you offline?). You can look on the '),
+      el('a', { href: RELEASES_PAGE, target: '_blank', rel: 'noopener' }, 'releases page'), el('span', { class: 'muted' }, ' instead.'));
+    return;
+  }
+  const latest = String(rel.tag_name || '').replace(/^v/, '');
+  const xpi = (rel.assets || []).find((a) => /\.xpi$/i.test(a.name || ''));
+  if (!latest || compareVersions(latest, mine) <= 0) {
+    box.classList.add('ok');
+    box.replaceChildren(el('strong', {}, '✓ You’re up to date.'), ' ', el('span', { class: 'muted' }, 'Checked just now.'));
+    return;
+  }
+  const title = String(rel.name || '').replace(/^Thread Keeper\s*/i, '').replace(/^v?[\d.]+\s*:\s*/, '');
+  const notes = rel.html_url || RELEASES_PAGE;
+  box.classList.add('avail');
+  box.replaceChildren(
+    el('p', {}, el('strong', {}, `Version ${latest} is available.`)),
+    el('p', { class: 'muted' }, title ? `What’s new: ${title} · ` : '', el('a', { href: notes, target: '_blank', rel: 'noopener' }, 'all the changes')),
+    xpi
+      ? el('button', { type: 'button', class: 'primary', onclick: () => browser.tabs.create({ url: xpi.browser_download_url }) }, `Install version ${latest}`)
+      : el('a', { href: notes, target: '_blank', rel: 'noopener' }, el('button', { type: 'button', class: 'primary' }, `Get version ${latest}`)),
+    el('p', { class: 'muted' }, 'Firefox asks you to confirm; click ', el('strong', {}, 'Add'), '. Your library stays as it is. If nothing happens, use the ',
+      el('a', { href: notes, target: '_blank', rel: 'noopener' }, 'release page'), '.'));
+}
+
 /* ---------- offline reader ---------- */
 
 function sanitizeInto(container, html, fileMap) {
@@ -928,6 +982,7 @@ async function route() {
     case 'settings': await renderSettings(); break;
     case 'ask': await loadForums(); renderAsk(rest[0] ? decodeURIComponent(rest[0]) : null); break;
     case 'welcome': window.scrollTo(0, 0); break;
+    case 'about': await renderAbout(); break;
     default:
       fillThreadSelect($('#f-thread'), { all: 'All threads' });
       if (state.pendingThread) { $('#f-thread').value = state.pendingThread; state.pendingThread = null; }
