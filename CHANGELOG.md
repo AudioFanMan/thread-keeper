@@ -2,6 +2,13 @@
 
 Each release's notes come from its section below. The text after the version number is the release title.
 
+## 0.2.5: give a forum's list of threads to an AI
+
+- New button in the Forums tab: **Ask an AI about these threads**. It makes a file holding the forum's name and, for each thread, one line: title, who started it, replies, views and link. Nothing else goes in. Give it to Claude, ChatGPT or Gemini to make a table of contents.
+- The request is filled in for you (a table of contents grouped by topic, plus a list of the threads Nelson Pass started, when there are any) and you can change it.
+- The Forums list shows each thread on one line, with who started it in its own column.
+- Thread Keeper still never opens threads by itself: the list comes only from the forum list pages you open.
+
 ## 0.2.4: forum indexes (one line per thread)
 
 - New **Forums** tab in the library. Open a subforum's list of threads (for example Pass Labs, sorted by views) with Thread Keeper on, and every list page you visit adds its threads to that subforum's index: one line per thread, however many pages the thread has.

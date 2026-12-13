@@ -320,7 +320,7 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   check('library: index says how much of the list was visited', (await lib.textContent('#forum-summary')).includes('5 threads from 2 list pages') && (await lib.textContent('#forum-summary')).includes('562 pages'));
   const sampleRow = lib.locator('#forum-body tr', { hasText: 'Sample Speaker Build Thread' });
   check('library: saved thread opens in the reader', (await sampleRow.locator('td:nth-child(2) a').first().getAttribute('href')) === '#reader/' + encodeURIComponent('www.diyaudio.com:12345') + '/3');
-  check('library: saved thread shows pages saved', (await sampleRow.locator('td:nth-child(3)').textContent()).includes('1 of 41 pages'));
+  check('library: saved thread shows pages saved', (await sampleRow.locator('td:nth-child(7)').textContent()) === '1 of 41');
   check('library: unsaved thread opens on the forum', (await lib.locator('#forum-body tr', { hasText: 'M2X amplifier' }).locator('td:nth-child(2) a').first().getAttribute('href')) === ORIGIN + '/community/threads/m2x-amplifier.900003/');
   await lib.fill('#forum-find', 'm2x');
   await lib.waitForFunction(() => document.querySelectorAll('#forum-body tr').length === 1);
@@ -331,10 +331,6 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   check('library: pinned thread goes to the top', (await lib.textContent('#forum-body tr:first-child')).includes('M2X amplifier') && (await lib.getAttribute('#forum-body tr:first-child', 'class')) === 'pinned');
   await lib.selectOption('#forum-sort', 'latest');
   check('library: sort by latest post keeps the pin first', (await lib.textContent('#forum-body tr:nth-child(2)')).includes('Big class A build'));
-  await lib.check('#forum-saved');
-  await lib.waitForFunction(() => document.querySelectorAll('#forum-body tr').length === 1);
-  check('library: only threads I have saved', (await lib.textContent('#forum-body tr')).includes('Sample Speaker Build Thread'));
-  await lib.uncheck('#forum-saved');
   await lib.selectOption('#forum-sort', 'views');
   const fhtml = await lib.evaluate(() => {
     const ix = forumState.indexes[0];
@@ -343,57 +339,38 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/htm
   check('index web page: one row per thread, pinned first', (fhtml.match(/<tr data-find/g) || []).length === 5 && fhtml.indexOf('M2X amplifier') < fhtml.indexOf('Big class A build'));
   check('index web page: links a saved thread to its folder', fhtml.includes('href="../../../threads/diyaudio.com/12345-sample-speaker-build-thread/index.html"'));
   check('index web page: folder path', (await lib.evaluate(() => TKFormat.forumDir(forumState.indexes[0]))) === 'forums/diyaudio.com/8-amps');
-  // Filters: big threads (replies OR views), and who started them
-  await lib.fill('#forum-min-replies', '3000');
-  await lib.waitForFunction(() => document.querySelectorAll('#forum-body tr').length === 3);
-  check('filter: at least 3000 replies', (await lib.textContent('#forum-body')).includes('Read this first') && !(await lib.textContent('#forum-body')).includes('Sample Speaker'));
-  await lib.fill('#forum-min-views', '90000');
-  await lib.waitForFunction(() => document.querySelectorAll('#forum-body tr').length === 4);
-  check('filter: or at least 90000 views', (await lib.textContent('#forum-body')).includes('Sample Speaker') && !(await lib.textContent('#forum-body')).includes('Small question'));
-  check('filter: summary shows where the forum sits', (await lib.textContent('#forum-summary')).startsWith('Amplifiers › Amps:'));
-  await lib.fill('#forum-min-replies', '');
-  await lib.fill('#forum-min-views', '');
-  check('starter list: busiest first', (await lib.$$eval('#forum-starter option', (o) => o.map((x) => x.textContent)))[1] === 'BuilderB (2)');
-  await lib.selectOption('#forum-starter', 'BuilderB');
-  await lib.waitForFunction(() => document.querySelectorAll('#forum-body tr').length === 2);
-  check('filter: started by one person', (await lib.textContent('#forum-body')).includes('Small question') && (await lib.textContent('#forum-body')).includes('M2X'));
+  check('library: one line per thread, with who started it', (await lib.locator('#forum-body tr', { hasText: 'M2X amplifier' }).locator('td').count()) === 7
+    && (await lib.locator('#forum-body tr', { hasText: 'M2X amplifier' }).locator('td:nth-child(3)').textContent()) === 'BuilderB'
+    && (await lib.locator('#forum-body tr', { hasText: 'M2X amplifier' }).locator('td:nth-child(2) div').count()) === 0);
+  const rowHeights = await lib.$$eval('#forum-body tr', (trs) => trs.map((tr) => tr.getBoundingClientRect().height));
+  check('library: every row is a single line high', Math.max(...rowHeights) < 40, rowHeights);
+  check('library: no replies/views filters', (await lib.locator('#forum-min-replies, #forum-min-views, #forum-starter, #forum-saved').count()) === 0);
+  check('library: summary shows where the forum sits', (await lib.textContent('#forum-summary')).startsWith('Amplifiers › Amps:'));
 
-  // Ask an AI about the filtered list
+  // Ask an AI about the forum's list
   await lib.click('#forum-ask');
   await lib.waitForSelector('#view-ask.active');
   check('ask: forum list chosen', await lib.isChecked('input[name="ask-scope"][value="forum"]'));
-  check('ask: says what goes in', (await lib.textContent('#ask-forum-info')).startsWith('2 threads from Amps (threads started by BuilderB)'), await lib.textContent('#ask-forum-info'));
-  check('ask: suggests a table of contents request', (await lib.inputValue('#ask-question')).startsWith('Make a table of contents'));
+  check('ask: forum picked, with its thread count', (await lib.$eval('#ask-forum', (sel) => sel.selectedOptions[0].textContent)) === 'Amps (5 threads)');
+  check('ask: suggests a table of contents request', (await lib.inputValue('#ask-question')) === 'Make a table of contents for these threads, grouped by topic (for example by amplifier or project), with each thread’s link.');
+  check('ask: Nelson Pass list added when he started threads', (await lib.evaluate(() => forumQuestion({ threads: new Map([['1', { starter: 'Nelson Pass' }]]) }))).endsWith('Then add a separate list of all the threads started by Nelson Pass.'));
+  await lib.selectOption('#ask-forum', 'www.diyaudio.com:forum:9');
+  check('ask: changing forum', (await lib.$eval('#ask-forum', (sel) => sel.selectedOptions[0].textContent)) === 'Other amps (4 threads)');
+  await lib.selectOption('#ask-forum', 'www.diyaudio.com:forum:8');
+  await lib.fill('#ask-question', 'TOC please');
   await lib.click('#ask-form button[type="submit"]');
   await lib.waitForSelector('.ask-parts li');
-  check('ask: one file with the thread list', (await lib.locator('.ask-parts li').count()) === 1 && (await lib.textContent('.ask-parts .name')) === 'Amps-index-for-claude.md');
-  const aiIndex = await lib.evaluate(() => {
-    const ix = currentForum();
-    return TKFormat.forumAiIndex({ target: 'claude', ix, rows: forumFiltered(ix).rows, saved: state.threads, filters: forumFiltered(ix).words, question: 'TOC please' }).text;
-  });
-  check('ask (Claude): threads with starter, figures and links', aiIndex.includes('<threads forum="Amplifiers › Amps">') && aiIndex.includes('title="M2X amplifier" started_by="BuilderB" started="2016-03-04" replies="3200" views="1100000" pages="160"')
-    && aiIndex.includes('url="https://www.diyaudio.com/community/threads/m2x-amplifier.900003/"') && aiIndex.includes('<question>\nTOC please\n</question>'), aiIndex);
-  const mdIndex = await lib.evaluate(() => {
-    const ix = currentForum();
-    return TKFormat.forumAiIndex({ target: 'chatgpt', ix, rows: forumFiltered(ix).rows, saved: state.threads, filters: '' }).text;
-  });
-  check('ask (others): Markdown table', mdIndex.includes('| [M2X amplifier](https://www.diyaudio.com/community/threads/m2x-amplifier.900003/) (Amp) | BuilderB | 2016-03-04 | 3200 | 1100000 | 160 |'), mdIndex);
-  await lib.goto(LIB + '#forums');
-  await lib.waitForSelector('#forum-body tr');
-  await lib.selectOption('#forum-starter', '');
-  await lib.check('#forum-saved');
-  await lib.click('#forum-ask');
-  await lib.waitForSelector('#view-ask.active');
-  await lib.check('#ask-forum-posts');
-  await lib.click('#ask-form button[type="submit"]');
-  await lib.waitForFunction(() => document.querySelectorAll('.ask-parts li').length === 2);
-  check('ask: thread list plus the saved posts', (await lib.textContent('#ask-msg')).startsWith('1 thread and 3 posts'), await lib.textContent('#ask-msg'));
-  await lib.uncheck('#ask-forum-posts');
+  check('ask: one file', (await lib.locator('.ask-parts li').count()) === 1 && (await lib.textContent('.ask-parts .name')) === 'Amps-threads.md', await lib.textContent('.ask-parts .name'));
+  const aiFile = await lib.evaluate(() => TKFormat.forumAiIndex({ ix: askForum(), rows: forumSorted(askForum(), 'views'), question: 'TOC please' }).text);
+  const aiLines = aiFile.trim().split('\n');
+  check('ask file: forum name only, then the threads', aiLines[0] === 'Forum: Amps' && aiLines[2] === '5 threads:' && aiLines[4] === '| Thread | Started by | Replies | Views | Link |', aiLines.slice(0, 6));
+  check('ask file: one line per thread: title, starter, replies, views, link',
+    aiLines.includes('| M2X amplifier | BuilderB | 3.2K | 1.1M | https://www.diyaudio.com/community/threads/m2x-amplifier.900003/ |'), aiFile);
+  check('ask file: 5 thread lines, request at the end', aiLines.filter((l) => /^\| .* \| https:/.test(l)).length === 5 && aiLines[aiLines.length - 1] === 'TOC please');
+  check('ask file: nothing else (no dates, pages, section or posts)', !/2016|Amplifiers|pages|sticky|Reader3|<post/.test(aiFile), aiFile);
   await lib.fill('#ask-question', '');
   await lib.goto(LIB + '#forums');
   await lib.waitForSelector('#forum-body tr');
-  await lib.uncheck('#forum-saved');
-  await lib.waitForFunction(() => document.querySelectorAll('#forum-body tr').length === 5);
   if (SHOTS) await lib.screenshot({ path: path.join(SHOTS, '3b-library-forums.png') });
   await lib.goto(LIB + '#pages');
   await lib.waitForSelector('#pages-body tr');

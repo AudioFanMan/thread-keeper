@@ -52,7 +52,7 @@
           <dt><a href="#threads">Threads</a></dt>
           <dd>Every thread you've visited, with a map of its pages: one square per page, blue if you've read and saved it. Click a blue square to read it offline, or a grey one to open it on the forum. <strong>Get missing images &amp; files</strong> downloads any images or attachments that didn't finish, without visiting the pages again.</dd>
           <dt><a href="#forums">Forums</a></dt>
-          <dd>An index of a whole subforum, such as Pass Labs: one line per thread, with its views, replies and how much of it you've saved. Open a subforum's list of threads on the forum (sorted however you like) and each list page you visit adds its threads. Find a thread by name, pin the ones you follow, or download the index as a web page.</dd>
+          <dd>An index of a whole subforum, such as Pass Labs: one line per thread, with its views, replies and how much of it you've saved. Open a subforum's list of threads on the forum (sorted however you like) and each list page you visit adds its threads. Find a thread by name, pin the ones you follow, download the index as a web page, or give the list to an AI to make a table of contents.</dd>
           <dt><a href="#contents">Contents</a></dt>
           <dd>The table of contents for a thread, built from your bookmarks and grouped by tag. You can download it, or copy it as forum code to post in the thread.</dd>
           <dt><a href="#ask">Ask an AI</a></dt>
@@ -110,21 +110,12 @@
           <option value="started">Newest thread</option>
           <option value="title">Title A–Z</option>
         </select></label>
-        <label class="check"><input type="checkbox" id="forum-saved"> Only threads I've saved</label>
-      </div>
-      <div class="toolbar">
-        <label class="inline-num">At least <input type="number" id="forum-min-replies" min="0" step="100" placeholder="0"> replies</label>
-        <span class="muted">or</span>
-        <label class="inline-num">at least <input type="number" id="forum-min-views" min="0" step="10000" placeholder="0"> views</label>
-        <label>Started by <select id="forum-starter"><option value="">Anyone</option></select></label>
-      </div>
-      <div class="toolbar">
         <button id="forum-ask" type="button" class="primary">Ask an AI about these threads →</button>
         <button id="forum-download" type="button">Download as web page</button>
       </div>
       <p id="forum-summary" class="muted"></p>
       <table class="forum-table">
-        <thead><tr><th title="Pin a thread to keep it at the top">★</th><th>Thread</th><th>Saved</th><th>Replies</th><th>Views</th><th>Last post</th></tr></thead>
+        <thead><tr><th title="Pin a thread to keep it at the top">★</th><th>Thread</th><th>Started by</th><th class="num">Replies</th><th class="num">Views</th><th>Last post</th><th>Saved</th></tr></thead>
         <tbody id="forum-body"></tbody>
       </table>
     </section>
@@ -170,10 +161,10 @@
           </div>
           <label class="check"><input type="radio" name="ask-scope" value="search"> The posts my last search found</label>
           <div class="ask-sub" data-for="search"><span id="ask-search-info" class="muted"></span></div>
-          <label class="check"><input type="radio" name="ask-scope" value="forum"> A forum index (the list of threads in a subforum, for a table of contents)</label>
+          <label class="check"><input type="radio" name="ask-scope" value="forum"> A forum's list of threads (for a table of contents)</label>
           <div class="ask-sub" data-for="forum">
-            <span id="ask-forum-info" class="muted"></span>
-            <label class="check"><input type="checkbox" id="ask-forum-posts"> Also include the posts I've saved from these threads</label>
+            <label>Forum <select id="ask-forum"></select></label>
+            <span id="ask-forum-info" class="muted">The AI gets the forum's name and, for each thread, its title, who started it, replies, views and the link. Nothing else.</span>
           </div>
         </fieldset>
         <fieldset>

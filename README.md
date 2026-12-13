@@ -44,7 +44,7 @@ The library has these sections:
 
 ## Forum indexes
 
-Open a subforum's list of threads (for example Pass Labs) with Thread Keeper on, and page through it in any sort order. Each list page you visit adds its threads to that subforum's index in the library's **Forums** tab: one line per thread, with its starter, replies, views, last post and how much of it you've saved. Find a thread by name, sort, and pin the ones you follow. Thread pages are only saved when you open them.
+Open a subforum's list of threads (for example Pass Labs) with Thread Keeper on, and page through it in any sort order. Each list page you visit adds its threads to that subforum's index in the library's **Forums** tab: one line per thread, with its starter, replies, views, last post and how much of it you've saved. Find a thread by name, sort, and pin the ones you follow. **Ask an AI about these threads** makes a file with the forum's name and one line per thread (title, starter, replies, views, link) for an AI to turn into a table of contents. Thread pages are only saved when you open them; Thread Keeper never opens threads by itself.
 
 ## Data folder
 

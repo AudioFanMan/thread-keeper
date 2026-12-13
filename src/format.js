@@ -279,16 +279,15 @@ ${forumList}<table><thead><tr><th>Thread</th><th>Pages saved</th><th>Last visite
       const bm = bookmarkCounts.get(t.threadKey) || 0;
       const day = (iso) => (iso ? esc(String(iso).slice(0, 10)) : '');
       return `<tr data-find="${esc((t.title + ' ' + (t.prefix || '') + ' ' + (t.starter || '')).toLowerCase())}">` +
-        `<td>${pinned.has(t.threadKey) ? '★ ' : ''}${t.prefix ? `<span class="tag">${esc(t.prefix)}</span> ` : ''}<a href="${esc(local || t.url)}">${esc(t.title)}</a>` +
-        `<div class="muted">${esc(t.starter || '')}${t.started ? ' · started ' + day(t.started) : ''}${t.sticky ? ' · sticky' : ''}${local ? ` · <a href="${esc(t.url)}">on the forum</a>` : ''}</div></td>` +
-        `<td>${have ? `${have} of ${Math.max(t.lastPage || 1, st.lastPage || 1)}` : '<span class="muted">none</span>'}${bm ? ` · ${bm} bookmark${bm === 1 ? '' : 's'}` : ''}</td>` +
-        `<td>${esc(shortCount(t.replies))}</td><td>${esc(shortCount(t.views))}</td>` +
-        `<td>${day(t.lastPost)}${t.lastPoster ? `<div class="muted">${esc(t.lastPoster)}</div>` : ''}</td></tr>`;
+        `<td>${pinned.has(t.threadKey) ? '★ ' : ''}${t.prefix ? `<span class="tag">${esc(t.prefix)}</span> ` : ''}<a href="${esc(local || t.url)}">${esc(t.title)}</a></td>` +
+        `<td>${esc(t.starter || '')}</td><td class="n">${esc(shortCount(t.replies))}</td><td class="n">${esc(shortCount(t.views))}</td>` +
+        `<td>${day(t.lastPost)}</td><td>${have ? `${have} of ${Math.max(t.lastPage || 1, st.lastPage || 1)}` : ''}${bm ? ` · ${bm} bookmark${bm === 1 ? '' : 's'}` : ''}</td></tr>`;
     }).join('\n');
     return htmlDoc(ix.forumName + ' · Thread Keeper index', `<h1>${esc(ix.forumName)}</h1>
 <p class="muted">${rows.length.toLocaleString('en')} threads, one line each, from ${seenPages} list page${seenPages === 1 ? '' : 's'} you visited${lastPage ? ` (the forum's list has ${lastPage.toLocaleString('en')} pages)` : ''}. Counts are as the forum showed them (rounded, e.g. 2K). <a href="${esc(ix.forumUrl)}">Open the forum ↗</a></p>
 <p><input id="find" type="search" placeholder="Find a thread, e.g. M2X" style="width:100%;max-width:420px;padding:6px"></p>
-<table><thead><tr><th>Thread</th><th>Pages saved</th><th>Replies</th><th>Views</th><th>Last post</th></tr></thead><tbody>
+<style>td,th{white-space:nowrap}td:first-child{white-space:normal}td.n{text-align:right}</style>
+<table><thead><tr><th>Thread</th><th>Started by</th><th>Replies</th><th>Views</th><th>Last post</th><th>Pages saved</th></tr></thead><tbody>
 ${body}
 </tbody></table>
 <script>
@@ -387,43 +386,24 @@ Thread Keeper only writes pages here when they are new or have changed.
   }
 
   /**
-   * A forum index for an AI: one entry per thread, so it can build a table of contents.
-   * rows: the threads (already filtered); saved: Map threadKey → saved thread; filters: plain words.
+   * A forum's list of threads for an AI, so it can make a table of contents. It holds only the
+   * forum's name and, per thread, one line: title, who started it, replies, views and link.
    */
-  function forumAiIndex({ target, ix, rows, saved, filters, question }) {
-    const isClaude = target === 'claude';
-    const where = (ix.section ? ix.section + ' › ' : '') + ix.forumName;
-    const day = (iso) => (iso ? String(iso).slice(0, 10) : '');
-    const intro = [
-      `Below is a list of discussion threads from the “${where}” section of an online forum (${ix.forumUrl}).`,
-      `There are ${rows.length} threads${filters ? ' (' + filters + ')' : ''}. Each has its title, who started it and when, how many replies and views it has (rounded by the forum, e.g. 2K), how many pages long it is, when it last had a post, and its link.`,
-      'Use the titles and figures to organise the threads. Don\'t invent threads that are not in the list, and always give each thread\'s link.',
+  function forumAiIndex({ ix, rows, question }) {
+    const cell = (v) => String(v == null ? '' : v).replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
+    const lines = [
+      `Forum: ${ix.forumName}`,
       '',
-    ].join('\n');
-    const line = (t) => {
-      const st = saved.get(t.threadKey);
-      const have = st ? (st.pages || []).length : 0;
-      return { t, have };
-    };
-    let body;
-    if (isClaude) {
-      body = '<threads forum="' + esc(where) + '">\n' + rows.map((t) => {
-        const { have } = line(t);
-        const a = [`title="${esc(t.title)}"`, `started_by="${esc(t.starter || '')}"`, `started="${day(t.started)}"`,
-          `replies="${t.replies == null ? '' : t.replies}"`, `views="${t.views == null ? '' : t.views}"`, `pages="${t.lastPage || 1}"`,
-          `last_post="${day(t.lastPost)}"`, `url="${esc(t.url)}"`];
-        if (t.prefix) a.push(`label="${esc(t.prefix)}"`);
-        if (t.sticky) a.push('sticky="yes"');
-        if (have) a.push(`pages_i_saved="${have}"`);
-        return `<thread ${a.join(' ')}/>`;
-      }).join('\n') + '\n</threads>';
-    } else {
-      body = `# ${where}: ${rows.length} threads\n\n| Thread | Started by | Started | Replies | Views | Pages | Last post |\n|---|---|---|---|---|---|---|\n` +
-        rows.map((t) => `| [${String(t.title).replace(/\|/g, '/')}](${t.url})${t.prefix ? ' (' + t.prefix + ')' : ''}${t.sticky ? ' (sticky)' : ''} | ${t.starter || ''} | ${day(t.started)} | ${t.replies == null ? '' : t.replies} | ${t.views == null ? '' : t.views} | ${t.lastPage || 1} | ${day(t.lastPost)} |`).join('\n');
-    }
+      `${rows.length} threads:`,
+      '',
+      '| Thread | Started by | Replies | Views | Link |',
+      '|---|---|---|---|---|',
+      ...rows.map((t) => `| ${cell(t.title)} | ${cell(t.starter)} | ${shortCount(t.replies)} | ${shortCount(t.views)} | ${t.url} |`),
+    ];
     const q = question ? question.trim() : '';
-    const text = [intro, body, q ? (isClaude ? `\n<question>\n${q}\n</question>` : `\n---\n\nQuestion: ${q}`) : ''].filter(Boolean).join('\n');
-    return { name: safeName(ix.forumName + ' index', 50) + '-for-' + target + '.md', text, words: (text.match(/\S+/g) || []).length };
+    if (q) lines.push('', '---', '', q);
+    const text = lines.join('\n') + '\n';
+    return { name: safeName(ix.forumName, 40) + '-threads.md', text, words: (text.match(/\S+/g) || []).length };
   }
 
   root.TKFormat = {
