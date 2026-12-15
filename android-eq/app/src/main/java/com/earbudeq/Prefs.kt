@@ -34,6 +34,10 @@ class Prefs(ctx: Context) {
     var status: String
         get() = sp.getString(K_STATUS, "Off") ?: "Off"
         set(v) = sp.edit().putString(K_STATUS, v).apply()
+    /** Apply the cuts even when the headphones aren't detected (for testing). */
+    var forceTest: Boolean
+        get() = sp.getBoolean(K_FORCE, false)
+        set(v) = sp.edit().putBoolean(K_FORCE, v).apply()
     var active: Boolean
         get() = sp.getBoolean(K_ACTIVE, false)
         set(v) = sp.edit().putBoolean(K_ACTIVE, v).apply()
@@ -51,6 +55,7 @@ class Prefs(ctx: Context) {
         const val K_METHOD = "method"
         const val K_STATUS = "status"
         const val K_ACTIVE = "active"
+        const val K_FORCE = "forceTest"
         const val METHOD_GLOBAL = "global"
         const val METHOD_APPS = "apps"
         val DEFAULT_TEXT = """

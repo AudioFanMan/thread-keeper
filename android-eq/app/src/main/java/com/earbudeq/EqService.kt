@@ -16,6 +16,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.audiofx.AudioEffect
 import android.os.Handler
 import android.os.IBinder
@@ -70,6 +73,7 @@ class EqService : Service(), SharedPreferences.OnSharedPreferenceChangeListener 
             addAction(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
         }
         registerCompat(sessionReceiver, sessions, exported = true) // sent by music apps
+        getSystemService(AudioManager::class.java)?.registerAudioDeviceCallback(audioDevices, handler)
         val mgr = getSystemService(BluetoothManager::class.java)
         try {
             mgr?.adapter?.getProfileProxy(this, object : BluetoothProfile.ServiceListener {
@@ -115,7 +119,7 @@ class EqService : Service(), SharedPreferences.OnSharedPreferenceChangeListener 
 
     override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {
         when (key) {
-            Prefs.K_TEXT, Prefs.K_SLOPE, Prefs.K_ADDR, Prefs.K_METHOD -> {
+            Prefs.K_TEXT, Prefs.K_SLOPE, Prefs.K_ADDR, Prefs.K_METHOD, Prefs.K_FORCE -> {
                 if (key == Prefs.K_METHOD) engine.releaseAll()
                 evaluate()
             }
@@ -123,21 +127,24 @@ class EqService : Service(), SharedPreferences.OnSharedPreferenceChangeListener 
     }
 
     private fun isTargetConnected(): Boolean {
-        val addr = prefs.deviceAddress ?: return false
-        val proxy = a2dp ?: return false
-        return try {
-            proxy.connectedDevices.any { it.address.equals(addr, ignoreCase = true) }
-        } catch (e: SecurityException) {
-            false
-        }
+        val outputs = BtInfo.a2dpOutputs(a2dp) + BtInfo.connectedOutputs(this)
+        return DeviceMatch.matches(prefs.deviceAddress, prefs.deviceName, outputs)
+    }
+
+    /** Fires when any audio output (including LE Audio earbuds) appears or disappears. */
+    private val audioDevices = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) { if (receiversOn) evaluate() }
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) { if (receiversOn) evaluate() }
     }
 
     /** Decide whether the cuts should be on right now, and make it so. */
     private fun evaluate() {
         val name = prefs.deviceName ?: "your headphones"
         deviceConnected = isTargetConnected()
+        val forced = prefs.forceTest && !deviceConnected
+        if (forced) deviceConnected = true
         val status: String
-        if (prefs.deviceAddress == null) {
+        if (prefs.deviceAddress == null && !forced) {
             engine.releaseAll()
             status = "Choose your headphones in the app"
         } else if (!deviceConnected) {
@@ -148,11 +155,11 @@ class EqService : Service(), SharedPreferences.OnSharedPreferenceChangeListener 
             if (prefs.method == Prefs.METHOD_GLOBAL) {
                 engine.detachAll()
                 val err = engine.startGlobal()
-                status = if (err == null) "Active on $name" else "Couldn't start ($err). Try the 'music apps' method."
+                status = if (err == null) (if (forced) "TEST: cuts on (earbuds not detected)" else "Active on $name") else "Couldn't start ($err). Try the 'music apps' method."
             } else {
                 engine.stopGlobal()
                 openSessions.forEach { engine.attach(it) }
-                status = "Active on $name (${engine.sessionCount} app" + (if (engine.sessionCount == 1) ")" else "s)")
+                status = (if (forced) "TEST: " else "") + "Active on $name (${engine.sessionCount} app" + (if (engine.sessionCount == 1) ")" else "s)")
             }
         }
         prefs.active = engine.isGlobalOn || engine.sessionCount > 0
@@ -168,6 +175,7 @@ class EqService : Service(), SharedPreferences.OnSharedPreferenceChangeListener 
             prefs.sp.unregisterOnSharedPreferenceChangeListener(this)
             unregisterReceiver(btReceiver)
             unregisterReceiver(sessionReceiver)
+            getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(audioDevices)
             receiversOn = false
         }
         prefs.active = false

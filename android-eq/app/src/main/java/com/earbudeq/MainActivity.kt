@@ -4,7 +4,10 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -22,6 +25,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.EditText
@@ -44,7 +48,7 @@ class MainActivity : Activity() {
     private val methods = listOf(Prefs.METHOD_GLOBAL, Prefs.METHOD_APPS)
 
     private val changed = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) = renderState()
+        override fun onReceive(c: Context, i: Intent) { renderState(); renderDetails() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,6 +66,8 @@ class MainActivity : Activity() {
         registerReceiver(changed, f, RECEIVER_NOT_EXPORTED)
         if (prefs.enabled && hasBtPermission()) EqState.applyEnabled(this, true)
         renderState()
+        connectA2dpForDetails()
+        renderDetails()
     }
 
     override fun onPause() {
@@ -104,6 +110,12 @@ class MainActivity : Activity() {
         col.addView(note("The cuts only apply while these are connected. Everything else sounds normal."))
         deviceButton = Button(this).apply { isAllCaps = false; setOnClickListener { pickDevice() } }
         col.addView(deviceButton)
+        testBox = CheckBox(this).apply {
+            text = "Test: apply the cuts even if the earbuds aren't detected"
+            isChecked = prefs.forceTest
+            setOnCheckedChangeListener { _, on -> prefs.forceTest = on }
+        }
+        col.addView(testBox)
 
         col.addView(heading("Method"))
         col.addView(note(
@@ -170,6 +182,14 @@ class MainActivity : Activity() {
             "Quick panel: swipe down twice → tap the pencil/+ (edit) → drag 'Earbud EQ' in."
         ))
 
+        col.addView(heading("Bluetooth details"))
+        col.addView(note("If the status says 'Waiting' while your earbuds are playing, screenshot this and send it to Claude."))
+        details = TextView(this).apply {
+            typeface = Typeface.MONOSPACE; textSize = 12f; setTextIsSelectable(true); setPadding(0, dp(6), 0, dp(6))
+        }
+        col.addView(details)
+        col.addView(Button(this).apply { text = "Refresh details"; isAllCaps = false; setOnClickListener { renderDetails() } })
+
         return ScrollView(this).apply {
             tag = "root"
             clipToPadding = false
@@ -194,6 +214,30 @@ class MainActivity : Activity() {
     }
 
     private lateinit var powerButton: Button
+    private lateinit var testBox: CheckBox
+    private lateinit var details: TextView
+    private var a2dp: BluetoothA2dp? = null
+
+    private fun renderDetails() {
+        details.text = BtInfo.report(this, a2dp)
+    }
+
+    private fun connectA2dpForDetails() {
+        if (!hasBtPermission() || a2dp != null) return
+        try {
+            getSystemService(BluetoothManager::class.java)?.adapter?.getProfileProxy(this, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    a2dp = proxy as BluetoothA2dp; renderDetails()
+                }
+                override fun onServiceDisconnected(profile: Int) { a2dp = null }
+            }, BluetoothProfile.A2DP)
+        } catch (e: SecurityException) { }
+    }
+
+    override fun onDestroy() {
+        a2dp?.let { getSystemService(BluetoothManager::class.java)?.adapter?.closeProfileProxy(BluetoothProfile.A2DP, it) }
+        super.onDestroy()
+    }
     private lateinit var slopeGroup: RadioGroup
 
     private fun radios(items: List<Pair<String, String>>, selected: Int, onPick: (Int) -> Unit) =
@@ -285,11 +329,23 @@ class MainActivity : Activity() {
         if (!hasBtPermission()) return emptyList()
         val adapter = getSystemService(BluetoothManager::class.java)?.adapter ?: return emptyList()
         return try {
-            adapter.bondedDevices.map { (it.name ?: it.address) to it.address }.sortedBy { it.first.lowercase() }
+            adapter.bondedDevices.map { BtInfo.displayName(it) to it.address }.sortedBy { it.first.lowercase() }
         } catch (e: SecurityException) {
             emptyList()
         }
     }
+
+    @SuppressLint("MissingPermission")
+    private fun bondedKinds(): Map<String, String> = try {
+        getSystemService(BluetoothManager::class.java)?.adapter?.bondedDevices.orEmpty().associate {
+            it.address to when (it.type) {
+                BluetoothDevice.DEVICE_TYPE_CLASSIC -> "music (classic)"
+                BluetoothDevice.DEVICE_TYPE_LE -> "low-energy"
+                BluetoothDevice.DEVICE_TYPE_DUAL -> "dual"
+                else -> "unknown"
+            }
+        }
+    } catch (e: SecurityException) { emptyMap() }
 
     /** Pre-select the Tonemac N18 if it is paired. */
     private fun autoPickDevice() {
@@ -305,12 +361,24 @@ class MainActivity : Activity() {
             Toast.makeText(this, "No paired Bluetooth devices found. Pair your earbuds first.", Toast.LENGTH_LONG).show()
             return
         }
+        val connected = BtInfo.connectedOutputs(this) + BtInfo.a2dpOutputs(a2dp)
+        fun isOn(p: Pair<String, String>) = DeviceMatch.matches(p.second, p.first, connected)
+        val sorted = list.sortedWith(compareByDescending<Pair<String, String>> { isOn(it) }
+            .thenByDescending { it.first.contains("N18", ignoreCase = true) })
+        val kinds = bondedKinds()
+        val dupNames = sorted.groupBy { it.first.lowercase() }.filter { it.value.size > 1 }.keys
+        val labels = sorted.map {
+            var l = it.first
+            if (it.first.lowercase() in dupNames) l += "  · ${kinds[it.second] ?: "?"} …${it.second.takeLast(5)}"
+            if (isOn(it)) l += "  (connected now)"
+            l
+        }
         AlertDialog.Builder(this)
-            .setTitle("Which headphones get the EQ?")
-            .setItems(list.map { it.first }.toTypedArray()) { _, i ->
-                prefs.deviceName = list[i].first
-                prefs.deviceAddress = list[i].second
-                renderState()
+            .setTitle("Which headphones get the EQ? (${sorted.size} paired)")
+            .setItems(labels.toTypedArray()) { _, i ->
+                prefs.deviceName = sorted[i].first
+                prefs.deviceAddress = sorted[i].second
+                renderState(); renderDetails()
             }
             .show()
     }
