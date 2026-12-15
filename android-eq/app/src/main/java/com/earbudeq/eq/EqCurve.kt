@@ -37,6 +37,52 @@ object EqCurve {
         return DoubleArray(count) { LOW * kotlin.math.exp(step * it) }
     }
 
+    /** Band layout handed to the audio effect: [centers] in Hz and each band's upper edge in [cutoffs]. */
+    class Grid(val centers: DoubleArray, val cutoffs: FloatArray)
+
+    /**
+     * Exactly [total] bands: an even log grid, plus extra bands placed on each cut's centre
+     * (and, for the first [SHOULDER_CUTS] cuts, on its shoulders) so narrow cuts land precisely.
+     */
+    fun grid(bands: List<EqBand>, total: Int): Grid {
+        val must = sortedSetOf<Double>()
+        bands.forEach { must += it.freqHz }
+        if (must.size + 4 * minOf(bands.size, SHOULDER_CUTS) <= total / 2) {
+            bands.take(SHOULDER_CUTS).forEach { b ->
+                for (k in doubleArrayOf(-0.5, -0.25, 0.25, 0.5)) {
+                    val f = b.freqHz * 2.0.pow(k * b.widthOct)
+                    if (f in LOW..HIGH) must += f
+                }
+            }
+        }
+        val fixed = mergeClose(must.toList().take(total / 2), 0.001)
+        val base = bandCenters(maxOf(2, total - fixed.size)).filter { f ->
+            fixed.none { kotlin.math.abs(ln(f / it)) < 0.01 }
+        }
+        val pts = (fixed + base).sorted().toMutableList()
+        while (pts.size < total) { // fill the widest (log) gap
+            var gi = 0
+            var gap = -1.0
+            for (i in 0 until pts.size - 1) {
+                val g = ln(pts[i + 1] / pts[i])
+                if (g > gap) { gap = g; gi = i }
+            }
+            pts.add(gi + 1, sqrt(pts[gi] * pts[gi + 1]))
+        }
+        val c = pts.toDoubleArray()
+        val cut = FloatArray(c.size) { i -> if (i == c.size - 1) 24000f else sqrt(c[i] * c[i + 1]).toFloat() }
+        return Grid(c, cut)
+    }
+
+    /** Drop points within [relTol] (relative) of the previous kept one. */
+    private fun mergeClose(sorted: List<Double>, relTol: Double): List<Double> {
+        val out = mutableListOf<Double>()
+        for (f in sorted) if (out.isEmpty() || f / out.last() - 1.0 > relTol) out += f
+        return out
+    }
+
+    private const val SHOULDER_CUTS = 12
+
     /** Upper edge of each band: halfway (log scale) to the next centre; the last reaches 24 kHz. */
     fun cutoffs(count: Int): FloatArray {
         val c = bandCenters(count)

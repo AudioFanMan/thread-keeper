@@ -30,6 +30,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.earbudeq.eq.EqParser
+import com.earbudeq.eq.Widths
 
 class MainActivity : Activity() {
     private lateinit var prefs: Prefs
@@ -39,7 +40,7 @@ class MainActivity : Activity() {
     private lateinit var errors: TextView
     private lateinit var curve: CurveView
     private lateinit var saveButton: Button
-    private val slopes = listOf("narrow", "medium", "wide")
+    private val slopes = listOf("verynarrow", "narrow", "medium", "wide")
     private val methods = listOf(Prefs.METHOD_GLOBAL, Prefs.METHOD_APPS)
 
     private val changed = object : BroadcastReceiver() {
@@ -119,6 +120,7 @@ class MainActivity : Activity() {
         col.addView(note(
             "One per line: frequency, then the cut in dB (negative), then an optional slope.\n" +
             "  16k -2            cut 16 kHz by 2 dB\n" +
+            "  4k -3 very narrow very steep cut, only right around 4 kHz\n" +
             "  3.5k -4 narrow    steep cut, nearby frequencies barely touched\n" +
             "  8k -3 wide        gentle cut spreading to nearby frequencies\n" +
             "  6k -3 0.5         slope as a width in octaves (0.1–4, smaller = steeper)\n" +
@@ -128,6 +130,7 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             typeface = Typeface.MONOSPACE
+            textSize = 15f
             gravity = Gravity.TOP
             minLines = 6
             setText(prefs.eqText)
@@ -145,6 +148,7 @@ class MainActivity : Activity() {
         col.addView(note("Used for lines that don't give their own slope."))
         slopeGroup = radios(
             listOf(
+                "Very narrow (very steep, about 1/6 octave)" to "slope_verynarrow",
                 "Narrow (steep, about 1/3 octave)" to "slope_narrow",
                 "Medium (about 2/3 octave)" to "slope_medium",
                 "Wide (gentle, 1.5 octaves)" to "slope_wide"
@@ -211,7 +215,7 @@ class MainActivity : Activity() {
         }
 
     private fun currentSlope(): String {
-        val i = (0 until slopeGroup.childCount).firstOrNull { (slopeGroup.getChildAt(it) as RadioButton).isChecked } ?: 1
+        val i = (0 until slopeGroup.childCount).firstOrNull { (slopeGroup.getChildAt(it) as RadioButton).isChecked } ?: 2
         return slopes[i]
     }
 
@@ -231,7 +235,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderPreview() {
-        val width = when (currentSlope()) { "narrow" -> 1.0 / 3.0; "wide" -> 1.5; else -> 2.0 / 3.0 }
+        val width = Widths.forName(currentSlope()) ?: Widths.MEDIUM
         val r = EqParser.parse(editor.text.toString(), width)
         curve.bands = r.bands
         errors.text = r.errors.joinToString("\n")

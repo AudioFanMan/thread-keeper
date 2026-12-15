@@ -8,7 +8,7 @@ data class ParseResult(val bands: List<EqBand>, val errors: List<String>)
  */
 object EqParser {
     const val MAX_CUT_DB = -12.0
-    private val LINE = Regex("""^(\d*\.?\d+)\s*(k)?(?:\s+|\s*(?=[+-]))([+-]?\d*\.?\d+)(?:\s+(\S+))?$""")
+    private val LINE = Regex("""^(\d*\.?\d+)\s*(k)?(?:\s+|\s*(?=[+-]))([+-]?\d*\.?\d+)(?:\s+(.+))?$""")
 
     fun parse(text: String, defaultWidthOct: Double): ParseResult {
         val bands = mutableListOf<EqBand>()
@@ -37,13 +37,9 @@ object EqParser {
         if (freq < 20.0 || freq > 20000.0) return "frequency must be between 20 and 20k"
         val gain = gainText.toDouble()
         if (gain > 0.0) return "only cuts are allowed; write the gain with a minus sign, like -2"
-        val width = if (widthText.isEmpty()) defaultWidth else when (widthText) {
-            "narrow" -> Widths.NARROW
-            "medium" -> Widths.MEDIUM
-            "wide" -> Widths.WIDE
-            else -> widthText.toDoubleOrNull()
-                ?: return "width must be narrow, medium, wide or a number of octaves"
-        }
+        val width = if (widthText.isEmpty()) defaultWidth else
+            Widths.forName(widthText) ?: widthText.trim().toDoubleOrNull()
+                ?: return "slope must be very narrow, narrow, medium, wide or a number of octaves"
         out += EqBand(freq, maxOf(gain, MAX_CUT_DB), width.coerceIn(Widths.MIN, Widths.MAX))
         return null
     }

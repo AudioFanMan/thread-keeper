@@ -86,8 +86,9 @@ class EqEngine {
 
     private fun buildEq(bands: List<EqBand>): DynamicsProcessing.Eq {
         lastBands = bands
-        val centers = EqCurve.bandCenters(bandCount)
-        val cutoffs = EqCurve.cutoffs(bandCount)
+        val grid = EqCurve.grid(bands, bandCount)
+        val centers = grid.centers
+        val cutoffs = grid.cutoffs
         val e = DynamicsProcessing.Eq(true, true, bandCount)
         for (i in 0 until bandCount) {
             val band = e.getBand(i)

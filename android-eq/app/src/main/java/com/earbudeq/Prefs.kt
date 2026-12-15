@@ -22,7 +22,7 @@ class Prefs(ctx: Context) {
     var eqText: String
         get() = sp.getString(K_TEXT, DEFAULT_TEXT) ?: DEFAULT_TEXT
         set(v) = sp.edit().putString(K_TEXT, v).apply()
-    /** "narrow", "medium" or "wide". */
+    /** "verynarrow", "narrow", "medium" or "wide". */
     var defaultSlope: String
         get() = sp.getString(K_SLOPE, "medium") ?: "medium"
         set(v) = sp.edit().putString(K_SLOPE, v).apply()
@@ -38,11 +38,7 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean(K_ACTIVE, false)
         set(v) = sp.edit().putBoolean(K_ACTIVE, v).apply()
 
-    fun defaultWidthOct(): Double = when (defaultSlope) {
-        "narrow" -> Widths.NARROW
-        "wide" -> Widths.WIDE
-        else -> Widths.MEDIUM
-    }
+    fun defaultWidthOct(): Double = Widths.forName(defaultSlope) ?: Widths.MEDIUM
 
     fun bands(): List<EqBand> = EqParser.parse(eqText, defaultWidthOct()).bands
 
@@ -59,7 +55,7 @@ class Prefs(ctx: Context) {
         const val METHOD_APPS = "apps"
         val DEFAULT_TEXT = """
             # One cut per line: frequency, cut in dB, optional slope.
-            # Slope: narrow, medium, wide, or a width in octaves (smaller = steeper).
+            # Slope: very narrow, narrow, medium, wide, or a width in octaves (smaller = steeper).
             # Examples (remove the # to use them):
             # 16k -2
             # 3.5k -4 narrow

@@ -47,4 +47,39 @@ class EqCurveTest {
         assertEquals(20000.0, centers.last(), 0.5)
         for (i in 1 until 128) assertTrue(centers[i] > cut[i - 1] && centers[i] <= cut[i])
     }
+
+    @Test fun gridHasExactCountAndAscends() {
+        val bands = listOf(EqBand(4123.0, -3.0, 1.0 / 6.0), EqBand(160.0, -3.0, 1.0 / 3.0))
+        val g = EqCurve.grid(bands, 128)
+        assertEquals(128, g.centers.size)
+        assertEquals(128, g.cutoffs.size)
+        for (i in 1 until 128) {
+            assertTrue(g.centers[i] > g.centers[i - 1])
+            assertTrue(g.cutoffs[i] > g.cutoffs[i - 1])
+            assertTrue(g.centers[i] > g.cutoffs[i - 1] && g.centers[i] <= g.cutoffs[i])
+        }
+        assertTrue(g.cutoffs.last() >= 20000f)
+    }
+
+    @Test fun gridPutsABandExactlyOnEachCut() {
+        val bands = listOf(EqBand(4123.0, -3.0, 1.0 / 6.0))
+        val g = EqCurve.grid(bands, 128)
+        val nearest = g.centers.minByOrNull { Math.abs(it - 4123.0) }!!
+        assertEquals(4123.0, nearest, 0.5)
+        assertEquals(-3.0, EqCurve.gainAt(nearest, bands), 0.05)
+    }
+
+    @Test fun gridStaysExactWithManyCuts() {
+        val bands = List(30) { EqBand(100.0 * Math.pow(1.2, it.toDouble()), -2.0, 0.1) }
+        val g = EqCurve.grid(bands, 128)
+        assertEquals(128, g.centers.size)
+        for (b in bands) assertEquals(b.freqHz, g.centers.minByOrNull { Math.abs(it - b.freqHz) }!!, b.freqHz * 0.001)
+    }
+
+    @Test fun gridWithNoCutsIsPlainLogSpacing() {
+        val g = EqCurve.grid(emptyList(), 64)
+        assertEquals(64, g.centers.size)
+        assertEquals(20.0, g.centers.first(), 0.01)
+        assertEquals(20000.0, g.centers.last(), 0.5)
+    }
 }
