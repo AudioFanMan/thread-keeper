@@ -8,7 +8,7 @@ data class ParseResult(val bands: List<EqBand>, val errors: List<String>)
  */
 object EqParser {
     const val MAX_CUT_DB = -12.0
-    private val LINE = Regex("""^(\d*\.?\d+)\s*(k)?\s+([+-]?\d*\.?\d+)(?:\s+(\S+))?$""")
+    private val LINE = Regex("""^(\d*\.?\d+)\s*(k)?(?:\s+|\s*(?=[+-]))([+-]?\d*\.?\d+)(?:\s+(\S+))?$""")
 
     fun parse(text: String, defaultWidthOct: Double): ParseResult {
         val bands = mutableListOf<EqBand>()

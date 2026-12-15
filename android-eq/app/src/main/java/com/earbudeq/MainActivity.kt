@@ -60,6 +60,7 @@ class MainActivity : Activity() {
         super.onResume()
         val f = IntentFilter(EqState.ACTION_CHANGED)
         registerReceiver(changed, f, RECEIVER_NOT_EXPORTED)
+        if (prefs.enabled && hasBtPermission()) EqState.applyEnabled(this, true)
         renderState()
     }
 

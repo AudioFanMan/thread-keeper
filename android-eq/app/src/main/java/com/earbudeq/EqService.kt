@@ -17,7 +17,9 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.media.audiofx.AudioEffect
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 
 /**
  * Runs while the EQ is switched on. Watches the chosen headphones and applies the
@@ -75,7 +77,7 @@ class EqService : Service(), SharedPreferences.OnSharedPreferenceChangeListener 
                     a2dp = proxy as BluetoothA2dp
                     evaluate()
                 }
-                override fun onServiceDisconnected(profile: Int) { a2dp = null }
+                override fun onServiceDisconnected(profile: Int) { a2dp = null; evaluate() }
             }, BluetoothProfile.A2DP)
         } catch (e: SecurityException) {
             prefs.status = "Needs Bluetooth permission — open the app"
@@ -86,8 +88,15 @@ class EqService : Service(), SharedPreferences.OnSharedPreferenceChangeListener 
         registerReceiver(r, f, if (exported) RECEIVER_EXPORTED else RECEIVER_NOT_EXPORTED)
     }
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val recheck = Runnable { if (receiversOn) evaluate() }
+
     private val btReceiver = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) = evaluate()
+        override fun onReceive(c: Context, i: Intent) {
+            evaluate()
+            handler.removeCallbacks(recheck)
+            handler.postDelayed(recheck, 1500)
+        }
     }
 
     private val sessionReceiver = object : BroadcastReceiver() {
@@ -153,6 +162,7 @@ class EqService : Service(), SharedPreferences.OnSharedPreferenceChangeListener 
     }
 
     private fun shutdown() {
+        handler.removeCallbacks(recheck)
         engine.releaseAll()
         if (receiversOn) {
             prefs.sp.unregisterOnSharedPreferenceChangeListener(this)

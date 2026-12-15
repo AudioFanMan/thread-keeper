@@ -18,6 +18,7 @@ class EqParserTest {
     @Test fun plainHertz() = assertEquals(EqBand(16000.0, -2.0, def), one("16000 -2"))
     @Test fun unitsWritten() = assertEquals(EqBand(16000.0, -2.0, def), one("16 kHz -2dB"))
     @Test fun unitsWithSpaces() = assertEquals(EqBand(250.0, -1.5, def), one("250 Hz -1.5 dB"))
+    @Test fun noSpaceBeforeSign() = assertEquals(EqBand(16000.0, -2.0, def), one("16k-2"))
     @Test fun commaDecimal() = assertEquals(EqBand(3500.0, -4.0, def), one("3,5k -4"))
     @Test fun narrowWord() = assertEquals(EqBand(3500.0, -4.0, 1.0 / 3.0), one("3.5k -4 narrow"))
     @Test fun wideWord() = assertEquals(EqBand(3500.0, -4.0, 1.5), one("3.5k -4 wide"))
