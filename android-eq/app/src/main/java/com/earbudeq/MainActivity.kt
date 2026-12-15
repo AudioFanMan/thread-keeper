@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -19,21 +20,19 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
+import android.view.WindowInsets
 import android.widget.Button
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.earbudeq.eq.EqParser
 
 class MainActivity : Activity() {
     private lateinit var prefs: Prefs
-    private lateinit var onSwitch: Switch
     private lateinit var status: TextView
     private lateinit var deviceButton: Button
     private lateinit var editor: EditText
@@ -80,19 +79,41 @@ class MainActivity : Activity() {
     private fun buildUi(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(40))
+            setPadding(dp(20), dp(16), dp(20), dp(40))
         }
-        onSwitch = Switch(this).apply {
-            text = "Earbud EQ"; textSize = 22f
-            setOnClickListener { toggle(isChecked) }
+        col.addView(TextView(this).apply {
+            text = "Earbud EQ"; textSize = 26f; setTypeface(typeface, Typeface.BOLD)
+        })
+
+        powerButton = Button(this).apply {
+            tag = "power"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            isAllCaps = false
+            minHeight = dp(64)
+            setOnClickListener { toggle(!prefs.enabled) }
         }
-        status = TextView(this).apply { textSize = 14f; setPadding(0, dp(4), 0, 0) }
-        col.addView(onSwitch); col.addView(status)
+        col.addView(powerButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(12) })
+        status = TextView(this).apply { textSize = 14f; setPadding(0, dp(6), 0, 0) }
+        col.addView(status)
 
         col.addView(heading("Headphones"))
         col.addView(note("The cuts only apply while these are connected. Everything else sounds normal."))
-        deviceButton = Button(this).apply { setOnClickListener { pickDevice() } }
+        deviceButton = Button(this).apply { isAllCaps = false; setOnClickListener { pickDevice() } }
         col.addView(deviceButton)
+
+        col.addView(heading("Method"))
+        col.addView(note(
+            "If you hear no change with 'Whole phone', choose 'Music apps only' " +
+            "(works with Spotify, YouTube Music, Samsung Music and other apps that support equalizers), " +
+            "or turn off Dolby Atmos."
+        ))
+        col.addView(radios(
+            listOf("Whole phone (recommended)" to "method_global", "Music apps only" to "method_apps"),
+            methods.indexOf(prefs.method).coerceAtLeast(0)
+        ) { i -> prefs.method = methods[i] })
 
         col.addView(heading("Painful frequencies"))
         col.addView(note(
@@ -122,8 +143,15 @@ class MainActivity : Activity() {
 
         col.addView(heading("Default slope"))
         col.addView(note("Used for lines that don't give their own slope."))
-        col.addView(spinner(listOf("Narrow (steep, about 1/3 octave)", "Medium (about 2/3 octave)", "Wide (gentle, 1.5 octaves)"),
-            slopes.indexOf(prefs.defaultSlope).coerceAtLeast(0)) { renderPreview() }.also { slopeSpinner = it })
+        slopeGroup = radios(
+            listOf(
+                "Narrow (steep, about 1/3 octave)" to "slope_narrow",
+                "Medium (about 2/3 octave)" to "slope_medium",
+                "Wide (gentle, 1.5 octaves)" to "slope_wide"
+            ),
+            slopes.indexOf(prefs.defaultSlope).coerceAtLeast(0)
+        ) { renderPreview() }
+        col.addView(slopeGroup)
 
         col.addView(heading("Preview"))
         curve = CurveView(this)
@@ -132,42 +160,72 @@ class MainActivity : Activity() {
         saveButton = Button(this).apply { text = "Save"; setOnClickListener { save() } }
         col.addView(saveButton)
 
-        col.addView(heading("Method"))
-        col.addView(note(
-            "Whole phone works for every app on most phones. If you hear no change, try " +
-            "'Music apps only': it works with apps that support equalizers (Spotify, YouTube Music, " +
-            "Samsung Music…). If Dolby Atmos is on, it may override the whole-phone method."
-        ))
-        col.addView(spinner(listOf("Whole phone (recommended)", "Music apps only"),
-            methods.indexOf(prefs.method).coerceAtLeast(0)) { i -> prefs.method = methods[i] })
-
         col.addView(heading("Quick access"))
         col.addView(note(
             "Home screen: long-press an empty spot → Widgets → Earbud EQ.\n" +
             "Quick panel: swipe down twice → tap the pencil/+ (edit) → drag 'Earbud EQ' in."
         ))
-        return ScrollView(this).apply { addView(col) }
-    }
 
-    private lateinit var slopeSpinner: Spinner
-
-    private fun spinner(items: List<String>, selected: Int, onPick: (Int) -> Unit) = Spinner(this).apply {
-        adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, items)
-        setSelection(selected, false)
-        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) = onPick(pos)
-            override fun onNothingSelected(p: AdapterView<*>?) {}
+        return ScrollView(this).apply {
+            tag = "root"
+            clipToPadding = false
+            addView(col)
+            keepClearOfSystemBars(this)
         }
     }
 
-    private fun currentSlope() = slopes[slopeSpinner.selectedItemPosition.coerceIn(0, 2)]
+    /**
+     * Android 15+ draws apps edge to edge: without this the top of the screen sits under the
+     * status bar / camera cutout and the bottom under the navigation bar.
+     */
+    private fun keepClearOfSystemBars(v: View) {
+        if (Build.VERSION.SDK_INT < 30) return
+        v.setOnApplyWindowInsetsListener { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsets.CONSUMED
+        }
+    }
+
+    private lateinit var powerButton: Button
+    private lateinit var slopeGroup: RadioGroup
+
+    private fun radios(items: List<Pair<String, String>>, selected: Int, onPick: (Int) -> Unit) =
+        RadioGroup(this).apply {
+            orientation = RadioGroup.VERTICAL
+            val ids = items.map { (label, t) ->
+                val b = RadioButton(this@MainActivity).apply {
+                    id = View.generateViewId(); text = label; tag = t; textSize = 15f
+                    setPadding(dp(4), dp(8), 0, dp(8))
+                }
+                addView(b)
+                b.id
+            }
+            check(ids[selected])
+            setOnCheckedChangeListener { _, checkedId ->
+                val i = ids.indexOf(checkedId)
+                if (i >= 0) onPick(i)
+            }
+        }
+
+    private fun currentSlope(): String {
+        val i = (0 until slopeGroup.childCount).firstOrNull { (slopeGroup.getChildAt(it) as RadioButton).isChecked } ?: 1
+        return slopes[i]
+    }
 
     private fun renderAll() {
         renderState(); renderPreview()
     }
 
     private fun renderState() {
-        onSwitch.isChecked = prefs.enabled
+        val on = prefs.enabled
+        powerButton.text = if (on) "EQ is ON  —  tap to turn off" else "EQ is OFF  —  tap to turn on"
+        powerButton.background = GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(if (on) Color.rgb(0, 137, 123) else Color.rgb(97, 97, 97))
+        }
         status.text = if (prefs.enabled) prefs.status else "Off — your earbuds sound normal"
         deviceButton.text = prefs.deviceName?.let { "$it  (tap to change)" } ?: "Choose headphones…"
     }
@@ -194,7 +252,7 @@ class MainActivity : Activity() {
 
     private fun toggle(on: Boolean) {
         if (on && !hasBtPermission()) {
-            askPermissions(); onSwitch.isChecked = false; return
+            askPermissions(); return
         }
         if (!EqState.applyEnabled(this, on)) {
             Toast.makeText(this, "Couldn't start. Check notifications and Bluetooth permissions.", Toast.LENGTH_LONG).show()
