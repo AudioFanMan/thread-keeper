@@ -13,6 +13,7 @@ One per line: `frequency  cut-in-dB  [slope]`
 
     16k -2             cut 16 kHz by 2 dB (default slope)
     4k -3 very narrow  very steep: only right around 4 kHz (~1/6 octave)
+    4k -3 very narrow  very steep: only right around 4 kHz (~1/6 octave)
     3.5k -4 narrow     steep: nearby frequencies barely touched (~1/3 octave)
     8k -3 wide         gentle: spreads to neighbours (~1.5 octaves)
     6k -3 0.5          slope as a width in octaves, 0.1–4 (smaller = steeper)
